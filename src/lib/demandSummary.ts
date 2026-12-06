@@ -120,6 +120,7 @@ export function demandSummary(input: DemandInput) {
         inventory: input.inventory || [],
         sessions: input.dyeSessions || [],
         gradients: input.gradients || [],
+        batches: input.batches || [],
         ctx,
         plannedByBaseSize: planned.byBaseSize,
         inWindow,
