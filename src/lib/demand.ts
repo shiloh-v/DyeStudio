@@ -686,10 +686,14 @@ export function salesMix(colorway: string, inWindow: Unit[], all: Unit[]): { bas
 // ---------- Draft batches (studio process) ----------
 //
 // How a batch is dyed: 9 oven racks; a rack holds 2 pans or 1 tray. Every
-// colorway is dyed as a PAIR of 300g pans. While some dye colors don't have a
-// gradient yet, each batch also gets one gradient tray (1 rack) → 8 colorways
-// + 1 tray; after that, 9 colorways.
-export const PAN_GRAMS = 300;
+// colorway is dyed as a PAIR of pans: 400g for tonal colors, 300g for
+// variegated/speckled. While some dye colors don't have a gradient yet, each
+// batch also gets one gradient tray (1 rack) → 8 colorways + 1 tray; after
+// that, 9 colorways.
+export const TONAL_PAN_GRAMS = 400;
+export const TEXTURED_PAN_GRAMS = 300;
+/** Grams per pan for a recipe / sketch / candidate (see TONAL_PAN_GRAMS). */
+export const panGramsFor = (x: any) => (x?.textured === true || isTexturedColor(x) ? TEXTURED_PAN_GRAMS : TONAL_PAN_GRAMS);
 // Micro skeins (10g) are only for gradient trays — never sold, never pan filler.
 export const MICRO_GRAMS = 10;
 export const MINI_GRAMS = 20;
@@ -784,10 +788,10 @@ const comboOf = (base: string, hankSize: number) => `${base}||${hankSize}`;
 export type StockBias = 'demand' | 'balanced' | 'stock';
 export const STOCK_BIAS_WEIGHT: Record<StockBias, number> = { demand: 0, balanced: 1, stock: 3 };
 export const STOCK_BIAS_LABEL: Record<StockBias, string> = { demand: 'Demand first', balanced: 'Balanced', stock: 'Use my yarn' };
-/** Share of a full pair (2 × 300g) the shelf holds of a combo, 0–1. */
+/** Share of a full (tonal) pair the shelf holds of a combo, 0–1. */
 const shelfPairShare = (shelf: Map<string, number> | undefined, k: string) => {
     const h = Number(k.split('||')[1]) || 0;
-    return Math.max(0, Math.min(1, ((shelf?.get(k) || 0) * h) / (2 * PAN_GRAMS)));
+    return Math.max(0, Math.min(1, ((shelf?.get(k) || 0) * h) / (2 * TONAL_PAN_GRAMS)));
 };
 
 export const comboName = (k: string) => { const [b, h] = k.split('||'); return `${b} ${h}g`; };
@@ -809,9 +813,9 @@ const fitsCombos = (c: BatchCandidate, combos: string[]) =>
 export interface AssignOptions {
     texturedLabs?: Set<string>;                // Color Lab tests that are variegated/speckled
     allCombos?: string[];                     // every default-base combo (to complete a batch's pair)
-    feasible?: (combos: string[]) => boolean; // can these combos alone fill a 2 × 300g pair?
+    feasible?: (combos: string[], capacity?: number) => boolean; // can these combos alone fill a pair of `capacity`g pans?
     prior?: (combo: string) => number;        // shop-wide share (tie-break for a combo nobody here needs)
-    canPair?: (combos: string[], need: string, qty: number) => boolean; // can `qty` of `need` make a full pair with these combos?
+    canPair?: (combos: string[], need: string, qty: number, capacity?: number) => boolean; // can `qty` of `need` make a full pair with these combos?
     shelf?: Map<string, number>;              // spare undyed skeins per combo (base||size)
     shelfWeight?: number;                     // STOCK_BIAS_WEIGHT: how much yarn on hand sways the combo choice
 }
@@ -843,7 +847,7 @@ export function assignBatches(
     const shelfWeight = o.shelfWeight || 0;
     // Yarn left on the shelf as batches claim it. Mirrors how the pair gets
     // built: needs in this batch's combos, raised to the size's minimum, kept
-    // in order while they fit 2 × 300g; the rest of the pair is topped up in
+    // in order while they fit the pair (2 × pan size); the rest of the pair is topped up in
     // the first kept combo (or split over the combos when nothing was needed).
     const shelf = new Map(o.shelf || []);
     const use = (k: string, grams: number) => {
@@ -861,10 +865,10 @@ export function assignBatches(
                 if (qty <= 0) return;
                 const b = sizeBounds(h);
                 const g = Math.min(b.max, Math.max(b.min, qty)) * h;
-                if (used + g > 2 * PAN_GRAMS) return;
+                if (used + g > 2 * panGramsFor(c)) return;
                 used += g; kept.push(k); use(k, g);
             });
-            const rest = 2 * PAN_GRAMS - used;
+            const rest = 2 * panGramsFor(c) - used;
             if (rest <= 0) continue;
             if (kept.length) use(kept[0], rest);
             else combos.forEach((k) => use(k, rest / combos.length));
@@ -890,7 +894,7 @@ export function assignBatches(
         const k = top(c)!;
         if (!combos.includes(k)) return false;
         const h = Number(k.split('||')[1]) || 1;
-        return !o.canPair || o.canPair(combos, k, Math.floor((c.weights.get(k) || 0) / 1000 / h));
+        return !o.canPair || o.canPair(combos, k, Math.floor((c.weights.get(k) || 0) / 1000 / h), panGramsFor(c));
     };
     const shelfBonus = (add: string[], got: BatchCandidate[]) => shelfWeight * 0.5 * add.reduce((t, k) =>
         t + shelfPairShare(shelf, k) * Math.min(1, got.filter((c) => (c.weights.get(k) || 0) > 0).length / 2), 0);
@@ -937,8 +941,8 @@ export function assignBatches(
         for (const add of adds) {
             const combos = [...s.combos, ...add];
             // A set that can't make a full pair on its own never wins (unless nothing can).
-            const ok = feasible(combos);
             const got = pick(combos);
+            const ok = feasible(combos, TEXTURED_PAN_GRAMS) && (!got.some((c) => !c.textured) || feasible(combos, TONAL_PAN_GRAMS));
             // Fewer combos win a tie; then the combo the shop sells more of.
             const score = (ok ? 1e6 : 0) + got.reduce((t, c) => t + coverage(c, combos), 0)
                 + shelfBonus(add, got)
@@ -1022,7 +1026,7 @@ export function batchCandidate(
 }
 
 export interface RestockOptions {
-    capacity?: number;                                   // grams per pan (studio standard: 300)
+    capacity?: number;                                   // grams per pan (default: panGramsFor the colorway's recipe)
     fill?: boolean;                                      // top pans up to capacity
     mix?: (colorway: string) => { base: string; hankSize: number; share: number }[]; // colorway's sales mix
     globalMix?: { base: string; hankSize: number; share: number }[];                  // shop-wide mix (tie-breaks)
@@ -1037,7 +1041,8 @@ export interface RestockOptions {
  * Build pans for a restock: each colorway as a pair of pans (see above), its
  * skeins balanced across the pair. With `fill`, each pan's gap is topped up to
  * capacity with that colorway's best-selling base/sizes, using only spare
- * undyed stock — every real pan in the studio is a full 300g. Same-colorway
+ * undyed stock — every real pan in the studio is full (400g tonal, 300g
+ * variegated/speckled). Same-colorway
  * pans stay adjacent (the Queue groups them).
  */
 export function buildRestockPans(
@@ -1045,7 +1050,6 @@ export function buildRestockPans(
     recipes: Recipe[],
     opts: RestockOptions = {}
 ) {
-    const capacity = opts.capacity || PAN_GRAMS;
     const special = opts.isSpecialty || (() => false);
     const pans: any[] = [];
     const unplanned: string[] = [];
@@ -1058,6 +1062,7 @@ export function buildRestockPans(
     let seq = 0;
     byColor.forEach((items, colorway) => {
         const recipe = findRecipeByName(recipes, colorway) || recipes.find((r) => Number(r.id) === Number(items[0].recipeId));
+        const capacity = opts.capacity || panGramsFor(recipe);
         // Skeins sales call for, per base/size — raised to the size's minimum
         // and capped at its maximum (SIZE_BOUNDS).
         const need = new Map<string, { base: string; hankSize: number; need: number }>();
@@ -1275,7 +1280,7 @@ export interface RestockPlanInput {
     suggestions: Suggestion[];      // dye-next rows (all of them; no manual picking)
     removed?: Set<string>;          // colorways the user took out of the plan
     added?: string[];               // colorways the user put in (dyed purely by sales mix)
-    fill: boolean;                  // top pans to 300g + fill a short last batch
+    fill: boolean;                  // top pans up to full + fill a short last batch
     recipes: Recipe[];
     inventory: any[];
     sessions: any[];
@@ -1362,7 +1367,6 @@ export function planRestock(input: RestockPlanInput) {
     const shelfAtStart = undyedStock(input.inventory, ctx, true);
     input.plannedByBaseSize.forEach((q, k) => shelfAtStart.set(k, (shelfAtStart.get(k) || 0) - q));
     const restockOpts: RestockOptions = {
-        capacity: PAN_GRAMS,
         fill: input.fill,
         mix: (cw) => salesMix(cw, input.inWindow, input.units),
         globalMix: salesMix('', input.inWindow, input.units),
@@ -1433,24 +1437,24 @@ export function planRestock(input: RestockPlanInput) {
         .filter((b) => b.myName && !isSpecialtyBase(b.myName, ctx.catalog))
         .flatMap((b) => restockOpts.sizesFor!(b.myName!).filter((h) => h > MICRO_GRAMS).map((h) => comboOf(b.myName!, h)));
     const feasibleCache = new Map<string, boolean>();
-    const feasible = (combos: string[]) => {
-        const key = [...combos].sort().join('|');
+    const feasible = (combos: string[], capacity = TONAL_PAN_GRAMS) => {
+        const key = [...combos].sort().join('|') + '@' + capacity;
         if (!feasibleCache.has(key)) {
             const opts = combos.map((k) => { const [b, h] = k.split('||'); return { key: k, base: b, hankSize: Number(h), share: 1, need: 0 }; });
-            feasibleCache.set(key, !!solvePairCounts(opts, 2, PAN_GRAMS));
+            feasibleCache.set(key, !!solvePairCounts(opts, 2, capacity));
         }
         return feasibleCache.get(key)!;
     };
     const pairCache = new Map<string, boolean>();
-    const canPair = (combos: string[], need: string, qty: number) => {
-        const key = [...combos].sort().join('|') + '#' + need + '#' + qty;
+    const canPair = (combos: string[], need: string, qty: number, capacity = TONAL_PAN_GRAMS) => {
+        const key = [...combos].sort().join('|') + '#' + need + '#' + qty + '@' + capacity;
         if (!pairCache.has(key)) {
             const opts = combos.map((k) => {
                 const [b, h] = k.split('||');
                 const bd = sizeBounds(Number(h));
                 return { key: k, base: b, hankSize: Number(h), share: 1, need: k === need ? Math.min(bd.max, Math.max(bd.min, qty)) : 0 };
             });
-            pairCache.set(key, !!solvePairCounts(opts, 2, PAN_GRAMS));
+            pairCache.set(key, !!solvePairCounts(opts, 2, capacity));
         }
         return pairCache.get(key)!;
     };
@@ -1525,8 +1529,9 @@ export function planRestock(input: RestockPlanInput) {
         let best = { combos: have, got: eligible(have) };
         if (have.length < MAX_COMBOS_PER_BATCH) {
             for (const k of new Set(order.flatMap((c) => unmet(c).map((x) => comboOf(x.base, x.hankSize))))) {
-                if (have.includes(k) || !feasible([...have, k])) continue;
+                if (have.includes(k) || !feasible([...have, k], TEXTURED_PAN_GRAMS)) continue;
                 const got = eligible([...have, k]);
+                if (got.some((c) => !texturedName(c)) && !feasible([...have, k], TONAL_PAN_GRAMS)) continue;
                 if (got.length > best.got.length) best = { combos: [...have, k], got };
             }
         }
@@ -1602,7 +1607,7 @@ export function dyeCadence(sessions: any[], today: string): number {
 
 /**
  * Undyed yarn a typical future batch uses: its colorway pans (8 pairs with a
- * gradient tray, else 9) × 300g split by the shop's overall sales mix, plus the
+ * gradient tray, else 9) — 400g tonal, up to 4 textured at 300g — split by the shop's overall sales mix, plus the
  * tray's 10 micro skeins. Rounded up per base/size.
  */
 export function projectedBatchYarn(count: number, withTrays: number, mix: { base: string; hankSize: number; share: number }[], trayYarn: { base: string; hankSize: number }) {
@@ -1612,7 +1617,10 @@ export function projectedBatchYarn(count: number, withTrays: number, mix: { base
     const avgGrams = sold.reduce((t, m) => t + m.share * m.hankSize, 0);
     for (let b = 0; b < count; b++) {
         const tray = b < withTrays;
-        const grams = (tray ? RACKS_PER_BATCH - 1 : RACKS_PER_BATCH) * 2 * PAN_GRAMS;
+        // Most pans are tonal (≤ MAX_TEXTURED_PANS_PER_BATCH are 300g textured).
+        const pans = (tray ? RACKS_PER_BATCH - 1 : RACKS_PER_BATCH) * 2;
+        const textured = Math.min(MAX_TEXTURED_PANS_PER_BATCH, pans);
+        const grams = (pans - textured) * TONAL_PAN_GRAMS + textured * TEXTURED_PAN_GRAMS;
         if (avgGrams > 0) {
             const skeins = grams / avgGrams;
             for (const m of sold) {
@@ -1672,7 +1680,7 @@ export function labTestPans(name: string, sketch: any, ctx: DemandContext, _unit
             recipe: null,
             colorSketchId: String(sketch.id),
             colorSketch: sketch,
-            capacity: PAN_GRAMS,
+            capacity: yarns.reduce((t, y) => t + y.hankSize * y.quantity, 0), // fixed recipe: 300g each
             yarns,
             totalWeight: yarns.reduce((t, y) => t + y.hankSize * y.quantity, 0),
             notes: `Color Lab test (pan ${i + 1} of 2)`,

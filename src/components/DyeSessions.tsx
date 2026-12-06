@@ -11,7 +11,7 @@ import { findDyeItem } from '../lib/dyeMatch';
 import { reservesBefore } from '../lib/dyeUsage';
 import { labelItems } from '../lib/roleMatch';
 import { sortPansInDyeOrder } from '../lib/darkness';
-import { isTexturedColor, MAX_TEXTURED_PANS_PER_BATCH, LAB_TESTS_PER_BATCH } from '../lib/demand';
+import { isTexturedColor, panGramsFor, MAX_TEXTURED_PANS_PER_BATCH, LAB_TESTS_PER_BATCH } from '../lib/demand';
 import type { Pan } from '../types';
 import {
     DndContext,
@@ -774,7 +774,9 @@ export function DyeSessions({ dyeSessions, saveDyeSessions, recipes, inventory, 
                                                     setCurrentPan({ 
                                                         ...currentPan, 
                                                         recipeId: e.target.value,
-                                                        colorway: recipe ? recipe.name : currentPan.colorway
+                                                        colorway: recipe ? recipe.name : currentPan.colorway,
+                                                        // Tonal pans are 400g; variegated/speckled 300g.
+                                                        ...(recipe ? { capacity: panGramsFor(recipe) } : {}),
                                                     });
                                                 }}
                                                 className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500 bg-white"
