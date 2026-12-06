@@ -24,7 +24,7 @@ const read = (k: string, d: any) => { try { const v = localStorage.getItem(k); r
 export interface PlanEdits {
     removed: string[];      // colorways taken out of the plan
     added: string[];        // colorways put in
-    fill: boolean;          // top pans to 300g + fill a short batch
+    fill: boolean;          // top pans up to full + fill a short batch
     labTests?: string[];    // Color Lab sketch ids to test in the plan
     forceBatch?: boolean;   // plan a batch even when nothing is running low
     stockBias?: StockBias;  // how much yarn on hand steers the plan

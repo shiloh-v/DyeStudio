@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
-import { PAN_GRAMS, LAB_TESTS_PER_BATCH, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
+import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
 import { DEMAND_WINDOWS, demandPrefs, demandSummary, type PlanEdits } from '../lib/demandSummary';
 
 const STOCK_BIASES: StockBias[] = ['demand', 'balanced', 'stock'];
@@ -80,7 +80,7 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
         let next = (nums.length ? Math.max(...nums) : 0) + 1;
         const label = new Date(today + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         const notes = `Drafted from Plan (${win.label} of Shopify sales, ${targetWeeks}-week target).` +
-            (plan.topUps ? ` Pans topped up to ${PAN_GRAMS}g in each color's sales mix (see pan notes).` : '') +
+            (plan.topUps ? ` Pans topped up to ${TONAL_PAN_GRAMS}g (tonal) / ${TEXTURED_PAN_GRAMS}g (variegated/speckled) in each color's sales mix (see pan notes).` : '') +
             (plan.extras.length ? ` Batch filled with next best sellers: ${plan.extras.join(', ')}.` : '') +
             (plan.labTests.length ? ` Color Lab tests: ${plan.labTests.join(', ')}.` : '');
         const parts = picked.length;
