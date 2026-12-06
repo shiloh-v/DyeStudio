@@ -802,13 +802,32 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
         if (isSessionFinished(selectedSession, batches)) { toast('This session is already finished — its batches are in Pipeline.', 'error'); return; }
         if (finishing) return;
 
-        const confirmMessage = `Finish session "${selectedSession.name}"?\n\nThis will:\n- Create batches in Pipeline for each pan\n- Deduct yarn, dye, acid, lids and zip ties from inventory\n- Remove this session from Dye Sessions`;
+        // Only pans marked dyed count. A skipped pan (never marked — e.g. a
+        // gradient tray you didn't get to) gets no Pipeline batch, deducts
+        // nothing, and is dropped from the finished session so the planner
+        // plans it again (and doesn't think that gradient was done).
+        const dyedPans = selectedSession.pans.filter((_, i) => completedPans.has(i));
+        const skippedPans = selectedSession.pans.filter((_, i) => !completedPans.has(i));
+        if (dyedPans.length === 0) {
+            toast('No pans are marked dyed yet. Mark the pans you dyed, then finish.', 'error');
+            return;
+        }
+        const panLabel = (p) => p.type === 'gradientTray' ? `Gradient tray · ${p.gradientDye}`
+            : p.type === 'dyeSquareTray' ? `Dye square tray · ${p.squareColorA} × ${p.squareColorB}`
+            : p.type === 'adHoc' ? (p.adHocLabel || 'Ad hoc pan')
+            : currentColorName(p, recipes, colorSketches);
+        const skippedNote = skippedPans.length
+            ? `\n\nSkipped — not marked dyed, so left out of Pipeline and inventory and dropped from this session:\n${skippedPans.map(p => `- ${panLabel(p)}`).join('\n')}`
+            : '';
+
+        const confirmMessage = `Finish session "${selectedSession.name}"?\n\nThis will:\n- Create batches in Pipeline for the ${dyedPans.length} dyed pan(s)\n- Deduct yarn, dye, acid, lids and zip ties for those pans\n- Remove this session from Dye Sessions${skippedNote}`;
 
         if (!(await confirmDialog({ title: 'Finish session', message: confirmMessage, confirmText: 'Finish' }))) return;
 
         setFinishing(true);
 
-        const newBatches = buildSessionBatches(selectedSession);
+        const doneSession = { ...selectedSession, pans: dyedPans };
+        const newBatches = buildSessionBatches(doneSession);
         if (!(await saveBatches([...batches, ...newBatches]))) {
             setFinishing(false);
             toast('Could not save the new batches to Pipeline, so nothing was deducted or archived. Please try again.', 'error');
@@ -823,7 +842,7 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
         let citricGrams = 0, vinegarMl = 0;
         const disposablesUsed = { lid: 0, zipTie: 0 };
 
-        selectedSession.pans.forEach(pan => {
+        doneSession.pans.forEach(pan => {
             // --- Yarn ---
             if (pan.type === 'gradientTray') {
                 const it = findYarnBaseItem(updatedInventory, pan.gradientYarnBase, pan.gradientHankSize);
@@ -890,7 +909,16 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
         // Archive session (don't delete it)
         const updatedSessions = dyeSessions.map(s =>
             // Undated drafts get the day they were finished as their date.
-            s.id === selectedSession.id ? { ...s, archived: true, date: s.date || DateUtils.getTodayEST() } : s
+            // Skipped pans are dropped (noted in the session notes).
+            s.id === selectedSession.id ? {
+                ...s,
+                archived: true,
+                date: s.date || DateUtils.getTodayEST(),
+                pans: dyedPans,
+                notes: skippedPans.length
+                    ? [s.notes, `Skipped (not dyed): ${skippedPans.map(panLabel).join(', ')}.`].filter(Boolean).join(' ')
+                    : s.notes,
+            } : s
         );
         saveDyeSessions(updatedSessions);
 

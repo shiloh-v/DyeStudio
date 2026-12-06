@@ -12,7 +12,7 @@
 
 import type { Batch, Kit, Recipe, Settings, YarnBase } from '../types';
 import { canonicalYarnRef, matchesYarnBase } from './yarnMatch';
-import { isStocked } from './batches';
+import { isStocked, isSessionFinished } from './batches';
 import { isCountable, isOwnBrand, lineRevenue, type SaleLine, type InventorySnapshot } from './shopify';
 import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
@@ -722,12 +722,28 @@ export const GRADIENT_DEPTHS = [0.0625, 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2.0, 2.5
 /**
  * Dye colors that still need a gradient, in dye-number order: every dye in
  * Inventory minus those with a saved gradient (same rule as the Dye Sessions
- * gradient picker) or already in a gradient tray in any session.
+ * gradient picker), a gradient batch in Pipeline, or a gradient tray in a
+ * planned session. A finished session's tray only counts once its batch
+ * exists — a tray that was skipped on dye day (or whose batch was deleted)
+ * still needs its gradient.
  */
-export function dyesNeedingGradient(inventory: any[], gradients: any[], sessions: any[]): string[] {
+export function dyesNeedingGradient(inventory: any[], gradients: any[], sessions: any[], batches?: any[]): string[] {
     const done = new Set<string>();
     (gradients || []).forEach((g) => g?.dyeColor && done.add(normText(g.dyeColor)));
-    (sessions || []).forEach((s) => (s.pans || []).forEach((p: any) => p.type === 'gradientTray' && p.gradientDye && done.add(normText(p.gradientDye))));
+    const gradientBatch = new Set<string>();
+    (batches || []).forEach((b) => {
+        const m = String(b?.colorway || b?.recipeName || '').match(/^(.*) Gradient$/);
+        if (m) gradientBatch.add(normText(m[1]));
+    });
+    gradientBatch.forEach((d) => done.add(d));
+    (sessions || []).forEach((s) => {
+        const finished = batches ? isSessionFinished(s, batches) : false;
+        (s.pans || []).forEach((p: any) => {
+            if (p.type !== 'gradientTray' || !p.gradientDye) return;
+            const dye = normText(p.gradientDye);
+            if (!finished || gradientBatch.has(dye)) done.add(dye);
+        });
+    });
     return (inventory || [])
         .filter((i) => i.category === 'dye' && i.name && !done.has(normText(i.name)))
         .map((i) => String(i.name))
@@ -1264,6 +1280,7 @@ export interface RestockPlanInput {
     inventory: any[];
     sessions: any[];
     gradients: any[];
+    batches?: any[];                // Pipeline batches (a finished session's gradient tray counts only if its batch exists)
     ctx: DemandContext;
     plannedByBaseSize: Map<string, number>;
     inWindow: Unit[];
@@ -1336,7 +1353,7 @@ export function planRestock(input: RestockPlanInput) {
     const labPans = [...labByName.entries()].flatMap(([name, sk]) => labTestPans(name, sk, ctx, input.units));
     const base = [...chosen, ...manual.map(asEmpty)];
 
-    const gradientDyes = dyesNeedingGradient(input.inventory, input.gradients, input.sessions);
+    const gradientDyes = dyesNeedingGradient(input.inventory, input.gradients, input.sessions, input.batches);
     const trayYarn = gradientTrayYarn(input.sessions, ctx);
     // Undyed yarn on the shelf = Inventory − minimums − already-planned
     // sessions. Batches use it up in order (needs, then top-ups), so the
