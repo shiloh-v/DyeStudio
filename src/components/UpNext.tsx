@@ -857,14 +857,14 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                 });
             }
 
-            // --- Dye powder (recipe grams → ounces, since dyes are stocked in oz) ---
+            // --- Dye powder (recipe grams; dyes are stocked in grams) ---
             const recipe = liveRecipe(pan, recipes); // live recipe wins over the copy embedded in the pan
             Object.entries(dyeGramsForPan(pan, recipe)).forEach(([nameLc, grams]) => {
                 const dyeItem = findDyeItem(updatedInventory, nameLc);
                 if (dyeItem) {
-                    const curOz = (parseFloat(dyeItem.quantity) || 0) * (UNIT_G[dyeItem.unit || 'g'] || 1) / 28.3495;
-                    dyeItem.quantity = Math.max(0, Number((curOz - (grams as number) / 28.3495).toFixed(3)));
-                    dyeItem.unit = 'oz';
+                    const curG = (parseFloat(dyeItem.quantity) || 0) * (UNIT_G[dyeItem.unit || 'g'] || 1);
+                    dyeItem.quantity = Math.max(0, Number((curG - (grams as number)).toFixed(2)));
+                    dyeItem.unit = 'g';
                 }
             });
 

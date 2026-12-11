@@ -5,7 +5,7 @@ import { sizeName } from '../lib/sizes';
 import { perSkeinPrice, sizeLength } from '../lib/yarnBaseCalc';
 import { dyeCostPerGram, dyeDisplayName } from '../lib/dyeCalc';
 import { yarnBaseRef } from '../lib/yarnMatch';
-import { isLowStock as isItemLowStock, lowStockLabel, DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
+import { isLowStock as isItemLowStock, lowStockLabel, DYE_LOW_STOCK_GRAMS, toGrams } from '../lib/lowStock';
 import type { InventoryItem } from '../types';
 import { demandSummary } from '../lib/demandSummary';
 import { ReceiveShipment } from './ReceiveShipment';
@@ -13,11 +13,6 @@ import { ReceiveShipment } from './ReceiveShipment';
 // Grams per unit, for converting on-hand amounts between units.
 const UNIT_TO_GRAM: Record<string, number> = { g: 1, oz: 28.3495, lb: 453.592, kg: 1000, ml: 1, L: 1000, tsp: 5, tbsp: 15 };
 const OZ_IN_GRAMS = 28.3495;
-// Convert a quantity in `unit` to ounces (how dyes are bought/tracked).
-function toOunces(qty: any, unit: string): number {
-    const g = (parseFloat(String(qty)) || 0) * (UNIT_TO_GRAM[unit] || 1);
-    return g / OZ_IN_GRAMS;
-}
 
 // Sensible ± step for the quantity stepper, by unit.
 function stepFor(unit: string): number {
@@ -29,27 +24,27 @@ function stepFor(unit: string): number {
 // Quantity cell with its own local state so typing doesn't write to the
 // database on every keystroke — it commits on blur / Enter. The ± buttons
 // commit immediately (discrete actions), and local state re-syncs from props.
-// Dyes are bought and tracked in OUNCES, so a dye's amount is always shown and
-// edited in oz here even if it was stored in grams (legacy) — editing migrates
-// it to oz. This is display/inventory only; dye cost is per-gram (see below).
+// Dye powder on hand is tracked in GRAMS, so a dye's amount is always shown and
+// edited in g here even if it was stored in oz (legacy) — editing migrates it
+// to g. (Dyes are still bought in oz sizes; see Ounces Purchased below.)
 function QuantityCell({ item, isLowStock, onAdjust, onCommit }: any) {
     const isDye = item.category === 'dye';
-    const displayUnit = isDye ? 'oz' : (item.unit || 'g');
-    const toDisplay = () => (isDye ? Number(toOunces(item.quantity, item.unit || 'g').toFixed(2)) : (parseFloat(String(item.quantity)) || 0));
+    const displayUnit = isDye ? 'g' : (item.unit || 'g');
+    const toDisplay = () => (isDye ? Number(toGrams(item.quantity, item.unit || 'g').toFixed(1)) : (parseFloat(String(item.quantity)) || 0));
     const [val, setVal] = useState(String(toDisplay()));
     useEffect(() => { setVal(String(toDisplay())); }, [item.quantity, item.unit]);
-    const step = isDye ? 0.5 : stepFor(item.unit || 'g');
+    const step = isDye ? 5 : stepFor(item.unit || 'g');
     const commit = () => {
         const n = parseFloat(val) || 0;
         if (isDye) {
-            if (n !== toDisplay()) onCommit(item.id, n, 'oz');
+            if (n !== toDisplay()) onCommit(item.id, n, 'g');
         } else if (n !== parseFloat(String(item.quantity))) {
             onCommit(item.id, n);
         }
     };
     return (
         <div className="flex items-center gap-2">
-            <button type="button" onClick={() => onAdjust(item.id, -step, isDye ? 'oz' : undefined)} className="w-6 h-6 flex items-center justify-center bg-gray-200 hover:bg-gray-300 rounded">-</button>
+            <button type="button" onClick={() => onAdjust(item.id, -step, isDye ? 'g' : undefined)} className="w-6 h-6 flex items-center justify-center bg-gray-200 hover:bg-gray-300 rounded">-</button>
             <input
                 type="number"
                 step="0.1"
@@ -60,7 +55,7 @@ function QuantityCell({ item, isLowStock, onAdjust, onCommit }: any) {
                 className={`w-20 px-2 py-1 text-center border rounded font-medium ${isLowStock ? 'text-red-600 border-red-300' : 'border-gray-300'}`}
             />
             <span className="text-sm text-gray-600">{displayUnit}</span>
-            <button type="button" onClick={() => onAdjust(item.id, step, isDye ? 'oz' : undefined)} className="w-6 h-6 flex items-center justify-center bg-gray-200 hover:bg-gray-300 rounded">+</button>
+            <button type="button" onClick={() => onAdjust(item.id, step, isDye ? 'g' : undefined)} className="w-6 h-6 flex items-center justify-center bg-gray-200 hover:bg-gray-300 rounded">+</button>
         </div>
     );
 }
@@ -91,7 +86,7 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
         name: '',
         category: 'dye',
         quantity: '',
-        unit: 'oz',
+        unit: 'g',
         hankSize: '',
         lowStockThreshold: '',
         cost: '',
@@ -156,7 +151,7 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
             name: '',
             category: 'dye',
             quantity: '',
-            unit: 'oz',
+            unit: 'g',
             lowStockThreshold: '',
             cost: '',
             purchasePrice: '',
@@ -186,9 +181,9 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
     const closeForm = () => { if (guard.canClose(formData)) resetForm(); };
 
     const editItem = (item) => {
-        // Dyes are tracked in ounces — present a legacy gram-stored dye in oz.
-        if (item.category === 'dye' && (item.unit || 'g') !== 'oz' && item.quantity !== '' && item.quantity != null) {
-            setFormData({ ...item, unit: 'oz', quantity: String(Number(toOunces(item.quantity, item.unit || 'g').toFixed(2))) });
+        // Dyes are tracked in grams — present a legacy oz-stored dye in g.
+        if (item.category === 'dye' && (item.unit || 'g') !== 'g' && item.quantity !== '' && item.quantity != null) {
+            setFormData({ ...item, unit: 'g', quantity: String(Number(toGrams(item.quantity, item.unit || 'g').toFixed(1))) });
         } else {
             setFormData(item);
         }
@@ -305,10 +300,10 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
     const adjustQuantity = (id, delta, asUnit?) => {
         saveInventory(inventory.map(i => {
             if (i.id !== id) return i;
-            if (asUnit === 'oz') {
-                // Step in ounces and normalise the stored amount to oz.
-                const nextOz = Math.max(0, Number((toOunces(i.quantity, i.unit || 'g') + delta).toFixed(2)));
-                return { ...i, quantity: nextOz, unit: 'oz' };
+            if (asUnit === 'g') {
+                // Step in grams and normalise the stored amount to g.
+                const nextG = Math.max(0, Number((toGrams(i.quantity, i.unit || 'g') + delta).toFixed(1)));
+                return { ...i, quantity: nextG, unit: 'g' };
             }
             return { ...i, quantity: Math.max(0, (parseFloat(String(i.quantity)) || 0) + delta) };
         }));
@@ -488,7 +483,7 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
                                         if (newCategory === 'yarn base') {
                                             defaultUnit = 'skeins';
                                         } else if (newCategory === 'dye') {
-                                            defaultUnit = 'oz';
+                                            defaultUnit = 'g';
                                         } else if (newCategory === 'tool' || newCategory === 'label') {
                                             defaultUnit = 'units';
                                         }
