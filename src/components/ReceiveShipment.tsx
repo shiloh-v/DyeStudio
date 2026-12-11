@@ -1,10 +1,8 @@
 import { useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import type { InventoryItem } from '../types';
+import { toGrams } from '../lib/lowStock';
 
-// Grams per unit, for converting dye amounts to ounces (how dyes are tracked).
-const UNIT_TO_GRAM: Record<string, number> = { g: 1, oz: 28.3495, lb: 453.592, kg: 1000, ml: 1, L: 1000, tsp: 5, tbsp: 15 };
-const toOunces = (qty: any, unit: string) => ((parseFloat(String(qty)) || 0) * (UNIT_TO_GRAM[unit] || 1)) / 28.3495;
 
 // Yarn first (what shipments usually are), then everything else.
 const CATEGORY_ORDER = ['yarn base', 'dye', 'ball band', 'chemical', 'tool', 'other'];
@@ -13,9 +11,9 @@ type Line = { key: number; itemId: string; qty: string };
 let lineKey = 0;
 const blank = (): Line => ({ key: ++lineKey, itemId: '', qty: '' });
 
-// Current amount and display unit. Dyes are always shown in oz, like the table.
+// Current amount and display unit. Dyes are always shown in grams, like the table.
 function current(item: InventoryItem) {
-    if (item.category === 'dye') return { amount: Number(toOunces(item.quantity, item.unit || 'g').toFixed(2)), unit: 'oz' };
+    if (item.category === 'dye') return { amount: Number(toGrams(item.quantity, item.unit || 'g').toFixed(1)), unit: 'g' };
     return { amount: parseFloat(String(item.quantity)) || 0, unit: item.unit || '' };
 }
 
@@ -63,7 +61,7 @@ export function ReceiveShipment({ inventory, saveInventory, onClose }) {
             const add = adds.get(String(i.id));
             if (!add) return i;
             if (i.category === 'dye') {
-                return { ...i, quantity: Number((toOunces(i.quantity, i.unit || 'g') + add).toFixed(2)), unit: 'oz' };
+                return { ...i, quantity: Number((toGrams(i.quantity, i.unit || 'g') + add).toFixed(1)), unit: 'g' };
             }
             return { ...i, quantity: Number(((parseFloat(String(i.quantity)) || 0) + add).toFixed(2)) };
         });
