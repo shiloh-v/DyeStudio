@@ -3,6 +3,7 @@ import { GradientCard } from './GradientCard';
 import { useFormGuard } from '../lib/useFormGuard';
 import { confirmDialog } from '../lib/dialog';
 import type { Gradient } from '../types';
+import { readImageFiles, appendPhotos, usePhotoDrop, PhotoDropHint, dropZoneClass } from '../lib/photoDrop';
 
 export function Gradients({ gradients, saveGradients, inventory }) {
     const [showForm, setShowForm] = useState(false);
@@ -144,34 +145,22 @@ export function Gradients({ gradients, saveGradients, inventory }) {
         }
     };
 
-    // Photo management (same pattern as Recipes)
+    // Photo management (shared with Recipes via lib/photoDrop)
+    const addPhotoFiles = async (files: FileList | null) => {
+        const dataUrls = await readImageFiles(files);
+        if (dataUrls.length === 0) return;
+        setFormData(prev => {
+            const labels = getPhotoLabels(prev.type);
+            return appendPhotos(prev, dataUrls, i => labels[i] || 'Full Set');
+        });
+    };
+
     const handlePhotoUpload = (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                const img = new Image();
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    const ctx = canvas.getContext('2d');
-                    const MAX = 800;
-                    let w = img.width, h = img.height;
-                    if (w > h) { if (w > MAX) { h = Math.round(h * MAX / w); w = MAX; } }
-                    else { if (h > MAX) { w = Math.round(w * MAX / h); h = MAX; } }
-                    canvas.width = w; canvas.height = h;
-                    ctx.drawImage(img, 0, 0, w, h);
-                    const compressed = canvas.toDataURL('image/jpeg', 0.7);
-                    const labels = getPhotoLabels(formData.type);
-                    const newPhoto = { id: Date.now(), data: compressed, label: labels[formData.photos?.length || 0] || 'Full Set' };
-                    const current = formData.photos || [];
-                    setFormData({ ...formData, photos: [...current, newPhoto], photo: current.length === 0 ? compressed : formData.photo });
-                };
-                img.src = reader.result as string;
-            };
-            reader.readAsDataURL(file);
-        }
+        addPhotoFiles(e.target.files);
         e.target.value = '';
     };
+
+    const { isDragging: isDraggingPhoto, dropProps: photoDropProps } = usePhotoDrop(showForm, addPhotoFiles);
 
     const removePhoto = (photoId) => {
         const updated = (formData.photos || []).filter(p => p.id !== photoId);
@@ -424,7 +413,7 @@ export function Gradients({ gradients, saveGradients, inventory }) {
                         </div>
 
                         {/* Photos */}
-                        <div>
+                        <div {...photoDropProps} className={dropZoneClass(isDraggingPhoto)}>
                             <label className="block text-sm font-medium text-gray-700 mb-1">
                                 Photos {formData.photos?.length > 0 && <span className="text-teal-600">({formData.photos.length})</span>}
                             </label>
@@ -445,7 +434,8 @@ export function Gradients({ gradients, saveGradients, inventory }) {
                                 </button>
                             </div>
                             <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoUpload} className="hidden" />
-                            <input ref={fileInputRef} type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" />
+                            <PhotoDropHint isDragging={isDraggingPhoto} onClick={() => fileInputRef.current?.click()} />
                             <p className="text-xs text-gray-500 mt-1">Add photos of your gradient skeins</p>
                             {formData.photos && formData.photos.length > 0 && (
                                 <div className="mt-3 space-y-2">
