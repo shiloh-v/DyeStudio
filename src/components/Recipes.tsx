@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { readImageFiles, appendPhotos, usePhotoDrop, PhotoDropHint, dropZoneClass } from '../lib/photoDrop';
 import { useFormGuard } from '../lib/useFormGuard';
 import { confirmDialog } from '../lib/dialog';
 import { unitList } from '../lib/units';
@@ -182,50 +183,19 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
         });
     };
 
+    const addPhotoFiles = async (files: FileList | null) => {
+        const dataUrls = await readImageFiles(files);
+        if (dataUrls.length === 0) return;
+        setFormData(prev => appendPhotos(prev, dataUrls, i => PHOTO_LABELS[i] || 'Photo'));
+    };
+
     const handlePhotoUpload = (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                const img = new Image();
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    const ctx = canvas.getContext('2d');
-                    const MAX_WIDTH = 800;
-                    const MAX_HEIGHT = 800;
-                    let width = img.width;
-                    let height = img.height;
-                    if (width > height) {
-                        if (width > MAX_WIDTH) {
-                            height = Math.round((height * MAX_WIDTH) / width);
-                            width = MAX_WIDTH;
-                        }
-                    } else {
-                        if (height > MAX_HEIGHT) {
-                            width = Math.round((width * MAX_HEIGHT) / height);
-                            height = MAX_HEIGHT;
-                        }
-                    }
-                    canvas.width = width;
-                    canvas.height = height;
-                    ctx.drawImage(img, 0, 0, width, height);
-                    const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.7);
-                    
-                    const newPhoto = {
-                        id: Date.now(),
-                        data: compressedDataUrl,
-                        label: PHOTO_LABELS[formData.photos?.length || 0] || 'Photo'
-                    };
-                    const currentPhotos = formData.photos || [];
-                    setFormData({ ...formData, photos: [...currentPhotos, newPhoto], photo: currentPhotos.length === 0 ? compressedDataUrl : formData.photo });
-                };
-                img.src = reader.result as string;
-            };
-            reader.readAsDataURL(file);
-        }
+        addPhotoFiles(e.target.files);
         // Reset whichever input fired so the same file/photo can be re-selected
         e.target.value = '';
     };
+
+    const { isDragging: isDraggingPhoto, dropProps: photoDropProps } = usePhotoDrop(showForm, addPhotoFiles);
 
     const removePhoto = (photoId) => {
         const updatedPhotos = (formData.photos || []).filter(p => p.id !== photoId);
@@ -615,7 +585,10 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
                             />
                         </div>
 
-                        <div>
+                        <div
+                            {...photoDropProps}
+                            className={dropZoneClass(isDraggingPhoto)}
+                        >
                             <label className="block text-sm font-medium text-gray-700 mb-1">
                                 Photos {formData.photos?.length > 0 && <span className="text-teal-600">({formData.photos.length})</span>}
                             </label>
@@ -636,7 +609,8 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
                                 </button>
                             </div>
                             <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoUpload} className="hidden" />
-                            <input ref={fileInputRef} type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" />
+                            <PhotoDropHint isDragging={isDraggingPhoto} onClick={() => fileInputRef.current?.click()} />
                             <p className="text-xs text-gray-500 mt-1">Add multiple photos — pan shots, dry skeins, finished product, etc.</p>
                             
                             {formData.photos && formData.photos.length > 0 && (
