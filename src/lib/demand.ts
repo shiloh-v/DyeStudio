@@ -977,9 +977,12 @@ export function assignBatches(
             const got = pick(combos);
             // The batch's opening color must make it in (else it never would).
             if (must && !got.includes(must)) continue;
-            // Checked per pan size actually in the batch: e.g. 50g + 100g can
-            // fill a 2×400g tonal pair but not a 2×300g textured one.
-            const ok = (!got.some((c) => c.textured) || feasible(combos, TEXTURED_PAN_GRAMS)) && (!got.some((c) => !c.textured) || feasible(combos, TONAL_PAN_GRAMS));
+            // Most of every batch is tonal (at most MAX_TEXTURED_PANS_PER_BATCH
+            // textured pans), so the combos must always be able to fill a
+            // 2×400g tonal pair — else the rest of the racks stay empty (e.g.
+            // Nova Fingering 20g + Luna DK 50g tops out at 740g). Textured
+            // colors also need their 2×300g pair to work.
+            const ok = feasible(combos, TONAL_PAN_GRAMS) && (!got.some((c) => c.textured) || feasible(combos, TEXTURED_PAN_GRAMS));
             // Fewer combos win a tie; then the combo the shop sells more of.
             const score = (ok ? 1e6 : 0) + got.reduce((t, c) => t + coverage(c, combos), 0)
                 + shelfBonus(add, got)
@@ -1638,7 +1641,7 @@ export function planRestock(input: RestockPlanInput) {
                 if (have.includes(k)) continue;
                 const got = eligible([...have, k]);
                 if (got.some((c) => texturedName(c)) && !feasible([...have, k], TEXTURED_PAN_GRAMS)) continue;
-                if (got.some((c) => !texturedName(c)) && !feasible([...have, k], TONAL_PAN_GRAMS)) continue;
+                if (!feasible([...have, k], TONAL_PAN_GRAMS)) continue; // the batch's other racks are tonal
                 if (got.length > best.got.length) best = { combos: [...have, k], got };
             }
         }
