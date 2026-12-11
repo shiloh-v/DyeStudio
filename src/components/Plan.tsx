@@ -3,6 +3,7 @@ import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
 import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
+import { planDyeShort } from '../lib/dyeUsage';
 import { DEMAND_WINDOWS, demandPrefs, demandSummary, type PlanEdits } from '../lib/demandSummary';
 
 const STOCK_BIASES: StockBias[] = ['demand', 'balanced', 'stock'];
@@ -46,6 +47,7 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
     // ---------- Dye next → draft session ----------
 
     const plan = D.plan;
+    const dyeCheck = useMemo(() => planDyeShort(plan.batches, recipes, inventory, dyeSessions || []), [plan, recipes, inventory, dyeSessions]);
     const planPans = plan.batches.flat().filter((p) => p.type === 'pan' || p.type === 'colorLab');
     const planColorways = [...new Set(planPans.map((p) => p.colorway))];
     const removeColorway = (c: string) => setEdits((e) => ({ ...e, removed: [...new Set([...e.removed, c])], added: e.added.filter((x) => x !== c) }));
@@ -256,6 +258,7 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
                     {/* Restock plan */}
                     <PlanPreview
                         plan={plan}
+                        dyeCheck={dyeCheck}
                         planColorways={planColorways}
                         edits={edits}
                         setEdits={setEdits}
@@ -377,7 +380,7 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
 }
 
 /** The auto-built batch plan: batches → colorway pairs (+ gradient tray), editable before drafting. */
-function PlanPreview({ plan, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway }) {
+function PlanPreview({ plan, dyeCheck, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway }) {
     const [labPick, setLabPick] = useState('');
     const sumYarns = (pans: any[]) => {
         const m = new Map<string, number>();
@@ -484,6 +487,18 @@ function PlanPreview({ plan, planColorways, edits, setEdits, edited, resetPlan, 
                                         {(plan.yarnShort?.[bi] || []).length === 0
                                             ? <span className="ml-2 text-xs bg-green-50 text-green-700 rounded px-1.5 py-0.5 whitespace-nowrap" title="Your undyed yarn in Inventory covers this batch (after what planned sessions use).">✓ yarn on hand</span>
                                             : <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough undyed yarn in Inventory yet (after planned sessions and earlier batches). See Yarn to order.">Need {plan.yarnShort[bi].map((y) => `${y.qty}× ${y.base} ${y.hankSize}g`).join(', ')}</span>}
+                                        {(() => {
+                                            const dc = dyeCheck?.[bi];
+                                            if (!dc) return null;
+                                            const g = (n: number) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, '') : Math.ceil(n)} g`;
+                                            return (<>
+                                                {dc.short.length === 0
+                                                    ? <span className="ml-2 text-xs bg-green-50 text-green-700 rounded px-1.5 py-0.5 whitespace-nowrap" title="Dye powder in Inventory covers this batch (after what planned sessions and earlier batches use).">✓ dye on hand</span>
+                                                    : <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough dye powder in Inventory (after planned sessions and earlier batches).">Need dye: {dc.short.map((d) => `${g(d.grams)} ${d.name}`).join(', ')}</span>}
+                                                {dc.untracked.length > 0 && <span className="ml-2 text-xs bg-gray-100 text-gray-700 rounded px-1.5 py-0.5" title="These dyes aren't in Inventory, so they can't be checked.">Not in Inventory: {dc.untracked.join(', ')}</span>}
+                                                {dc.unknown.length > 0 && <span className="ml-2 text-xs bg-gray-100 text-gray-700 rounded px-1.5 py-0.5" title="No recipe dyes for these colors, so their dye can't be counted.">Dye unknown: {dc.unknown.join(', ')}</span>}
+                                            </>);
+                                        })()}
                                     </span>
                                     <span className="flex items-center gap-3">
                                         <span className="text-gray-500">{racks} of 9 racks</span>

@@ -124,3 +124,61 @@ export function sessionDyeNeeds(session: any, recipes: any[], inventory: any[], 
             lowAfter: onHand != null && !short && available - grams < DYE_LOW_STOCK_GRAMS };
     }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
+
+export interface PlanDyeCheck {
+    short: { name: string; grams: number }[];  // powder missing for this batch, in grams
+    untracked: string[];                        // dyes the batch uses that aren't in Inventory
+    unknown: string[];                          // colorways with no recipe, so their dye can't be counted
+}
+
+/**
+ * Dye powder each planned (not yet created) batch is short of, in plan order:
+ * every unfinished session takes its dye first, then batch 1, batch 2, …
+ */
+export function planDyeShort(batches: any[][], recipes: any[], inventory: any[], sessions: any[] = []): PlanDyeCheck[] {
+    const left = new Map<string, number>();  // grams still free per inventory dye
+    const itemFor = new Map<string, any>();
+    const lookup = (nameLc: string) => {
+        if (!itemFor.has(nameLc)) itemFor.set(nameLc, findDyeItem(inventory, nameLc) || null);
+        return itemFor.get(nameLc);
+    };
+    const stockOf = (item: any) => {
+        const k = itemKey(item, '');
+        if (!left.has(k)) left.set(k, toGrams(item.quantity, item.unit || 'g'));
+        return k;
+    };
+    sessions.filter((s) => !s.archived).forEach((s) => (s.pans || []).forEach((pan: any) =>
+        Object.entries(dyeGramsForPan(pan, liveRecipe(pan, recipes))).forEach(([nameLc, g]) => {
+            const item = lookup(nameLc);
+            if (!item) return;
+            const k = stockOf(item);
+            left.set(k, (left.get(k) || 0) - g);
+        })));
+
+    return batches.map((batch) => {
+        const need = new Map<string, { item: any; name: string; grams: number }>();
+        const untracked = new Set<string>();
+        const unknown = new Set<string>();
+        batch.forEach((pan: any) => {
+            const amounts = dyeAmountsForPan(pan, liveRecipe(pan, recipes));
+            if ((pan.type === 'pan' || pan.type === 'colorLab') && amounts.size === 0) { unknown.add(pan.colorway); return; }
+            amounts.forEach((a, nameLc) => {
+                const item = lookup(nameLc);
+                if (!item) { untracked.add(a.name); return; }
+                const k = itemKey(item, nameLc);
+                const e = need.get(k) || { item, name: item.name || a.name, grams: 0 };
+                e.grams += a.ml / 100 + a.dryG;
+                need.set(k, e);
+            });
+        });
+        const short: { name: string; grams: number }[] = [];
+        need.forEach(({ item, name, grams }) => {
+            const k = stockOf(item);
+            const have = Math.max(0, left.get(k) || 0);
+            if (grams > have + 1e-6) short.push({ name, grams: Number((grams - have).toFixed(2)) });
+            left.set(k, (left.get(k) || 0) - grams);
+        });
+        short.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        return { short, untracked: [...untracked].sort(), unknown: [...unknown] };
+    });
+}
