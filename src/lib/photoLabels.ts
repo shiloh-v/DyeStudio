@@ -74,3 +74,45 @@ export function missingPhotos(
     }
     return out;
 }
+
+// Which photo a Dye Recipes card opens on: a Dry Skeins shot, preferring these
+// bases in order, then any Dry Skeins photo, then the recipe's first photo.
+export const COVER_PHOTO = { label: 'Dry Skeins', bases: ['Luna DK', 'Nova Fingering'] };
+
+export function coverPhotoIndex(photos: Photo[]): number {
+    const dry = (p: Photo) => p.label === COVER_PHOTO.label;
+    for (const base of COVER_PHOTO.bases) {
+        const i = photos.findIndex(p => dry(p) && norm(p.base) === norm(base));
+        if (i >= 0) return i;
+    }
+    const i = photos.findIndex(dry);
+    return i >= 0 ? i : 0;
+}
+
+/**
+ * Which photo stands for a pan on dye day (queue and session thumbnails): a Dry
+ * Skeins shot on a base this pan is dyeing, then any Dry Skeins, then Final
+ * Product, then Pan Photo, then the first photo. -1 if there are no photos.
+ */
+export function dyePhotoIndex(photos: Photo[], bases: string[] = [], canonical: (b: string) => string = b => b): number {
+    if (!photos.length) return -1;
+    const key = (b: any) => norm(canonical(String(b || '')));
+    const want = new Set(bases.map(key).filter(Boolean));
+    const order: ((p: Photo) => boolean)[] = [
+        p => p.label === 'Dry Skeins' && want.has(key(p.base)),
+        p => p.label === 'Dry Skeins',
+        p => p.label === 'Final Product',
+        p => p.label === 'Pan Photo',
+    ];
+    for (const test of order) {
+        const i = photos.findIndex(test);
+        if (i >= 0) return i;
+    }
+    return 0;
+}
+
+/** Same photos with the dye-day pick (dyePhotoIndex) moved to the front; none dropped. */
+export function dyePhotosFirst<T extends Photo>(photos: T[], bases: string[] = [], canonical?: (b: string) => string): T[] {
+    const i = dyePhotoIndex(photos, bases, canonical);
+    return i <= 0 ? photos : [photos[i], ...photos.slice(0, i), ...photos.slice(i + 1)];
+}

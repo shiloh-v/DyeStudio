@@ -11,7 +11,7 @@ import { aliasesAfterRename } from '../lib/recipeMatch';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
 import { RecipeHistory } from './RecipeHistory';
-import { photoLabelNames, isPerBase } from '../lib/photoLabels';
+import { photoLabelNames, isPerBase, coverPhotoIndex } from '../lib/photoLabels';
 
 export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [], batches = [], kits = [], dyeSessions = [], gradients = [] }) {
     // Shopify sales per colorway (window set on Plan / Sales) for card badges + sorting.
@@ -754,14 +754,15 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
 function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
     const [expanded, setExpanded] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
-    const [photoIndex, setPhotoIndex] = useState(0);
-    
     // Build photos array from legacy or new format
     const photos = recipe.photos && recipe.photos.length > 0 
         ? recipe.photos 
         : recipe.photo 
             ? [{ id: 1, data: recipe.photo, label: 'Photo' }]
             : [];
+    // Opens on the cover photo (Dry Skeins on Luna DK, then Nova Fingering);
+    // ◀ ▶ still step through every photo.
+    const [photoIndex, setPhotoIndex] = useState(() => coverPhotoIndex(photos));
     const currentIdx = Math.min(photoIndex, photos.length - 1);
     const dyeCost = recipeDyeCost(recipe, inventory);
 
@@ -822,12 +823,12 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
         {/* Photo Gallery */}
         {photos.length > 0 && (
             <div className="mb-3">
+                {/* Whole photo at its own shape (vertical phone shots or horizontal), never cropped */}
                 <div className="relative">
                     <img 
                         src={photos[currentIdx].data} 
                         alt={photos[currentIdx].label || recipe.name} 
-                        className="rounded-lg w-full" 
-                        style={{maxHeight: '200px', objectFit: 'cover'}} 
+                        className="block mx-auto rounded-lg max-w-full" style={{maxHeight: '340px'}}
                     />
                     {photos.length > 1 && (
                         <React.Fragment>
@@ -852,7 +853,9 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                     ))}
                 </div>
                 {photos[currentIdx].label && photos[currentIdx].label !== 'Photo' && (
-                    <p className="text-xs text-center text-gray-500 mt-0.5">{photos[currentIdx].label}</p>
+                    <p className="text-xs text-center text-gray-500 mt-0.5">
+                        {photos[currentIdx].label}{photos[currentIdx].base ? ` · ${photos[currentIdx].base}` : ''}
+                    </p>
                 )}
             </div>
         )}

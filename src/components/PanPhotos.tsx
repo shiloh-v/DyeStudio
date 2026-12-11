@@ -31,10 +31,10 @@ export function PanPhotos({ photos, alt }: { photos: Photo[]; alt?: string }) {
                         <img
                             src={p.data}
                             alt={p.label || alt}
-                            className="rounded-lg border-2 border-teal-300 shadow-md object-cover"
-                            style={{ width: photos.length === 1 ? '160px' : '150px', height: '150px' }}
+                            className="rounded-lg border-2 border-teal-300 shadow-md"
+                            style={{ height: '200px', width: 'auto', maxWidth: '300px', objectFit: 'contain' }}
                         />
-                        <p className="text-xs text-gray-600 mt-1 text-center truncate" style={{ maxWidth: '150px' }}>
+                        <p className="text-xs text-gray-600 mt-1 text-center truncate" style={{ maxWidth: '150px', margin: '4px auto 0' }}>
                             {showLabel(p) ? p.label + (p.base ? ` · ${p.base}` : '') : `Photo ${i + 1}`}
                         </p>
                     </button>

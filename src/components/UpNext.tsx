@@ -11,7 +11,7 @@ import { panDisposablesCost, panDisposableCounts, panSkeinCount, findDisposableI
 import { scaleIngredients, ScaledAmounts, needsSpeckleSplit } from '../lib/dyeScale';
 import { dyeGramsForPan } from '../lib/dyeUsage';
 import { PanPhotos, photosOf, MissingPhotos } from './PanPhotos';
-import { missingPhotos } from '../lib/photoLabels';
+import { missingPhotos, dyePhotosFirst } from '../lib/photoLabels';
 import { panMainPhoto, panSource } from '../lib/panPhotos';
 import { sessionHasBatches, isSessionFinished } from '../lib/batches';
 
@@ -204,7 +204,7 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
     };
     // Thumbnail for a pan: the recipe/sketch photo if there is one, else a color
     // swatch derived from its dye (trays), else '' → caller shows an emoji tile.
-    const panPhoto = (pan) => panMainPhoto(pan, recipes, colorSketches);
+    const panPhoto = (pan) => panMainPhoto(pan, recipes, colorSketches, b => canonicalYarnRef(b, _yarnCatalog));
     const panSwatch = (pan) => {
         if (!pan) return '';
         if (pan.type === 'gradientTray') return findDyeItem(inventory, pan.gradientDye)?.color || '';
@@ -1279,8 +1279,13 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                                         </div>
                                     </div>
 
+                                    {/* Every photo, starting with the dye-day pick (Dry Skeins on this pan's base, ...) */}
                                     <PanPhotos
-                                        photos={photosOf(panSource(currentPan, recipes, colorSketches))}
+                                        photos={dyePhotosFirst(
+                                            photosOf(panSource(currentPan, recipes, colorSketches)),
+                                            [...(currentPan.yarns || []), ...(currentPan.kitYarns || [])].map(y => y.base).filter(Boolean),
+                                            b => canonicalYarnRef(b, _yarnCatalog),
+                                        )}
                                         alt={currentColorName(currentPan, recipes, colorSketches)}
                                     />
                                     {/* Only recipes have labeled photos (Color Lab sketches have one) */}

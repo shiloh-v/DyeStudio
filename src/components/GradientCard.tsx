@@ -56,9 +56,10 @@ export function GradientCard({ gradient, editGradient, deleteGradient, DOS_LEVEL
             {/* Photo Gallery */}
             {photos.length > 0 && (
                 <div className="mb-3">
+                    {/* Whole photo at its own shape (vertical phone shots or horizontal), never cropped */}
                     <div className="relative">
                         <img src={photos[currentIdx].data} alt={photos[currentIdx].label || gradient.name}
-                            className="rounded-lg w-full" style={{maxHeight: '200px', objectFit: 'cover'}} />
+                            className="block mx-auto rounded-lg max-w-full" style={{maxHeight: '340px'}} />
                         {photos.length > 1 && (
                             <React.Fragment>
                                 <button onClick={(e) => { e.stopPropagation(); setPhotoIndex(currentIdx > 0 ? currentIdx - 1 : photos.length - 1); }}
