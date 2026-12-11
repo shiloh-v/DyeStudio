@@ -138,6 +138,24 @@ export interface DyeOrderRow {
     available: number;  // grams on hand after unfinished sessions take theirs (can be negative)
     short: number;      // grams the plan can't cover
     toOrder: number;    // whole grams to buy: the shortfall + back up to the low-stock line
+    jars: number | null;     // jars of the size last bought (null when no jar size is set)
+    jarOz: number | null;    // that jar's size in ounces
+    price: number | null;    // estimated cost (null when the dye has no price)
+}
+
+const OZ_G = 28.3495;
+
+/** Price an order of `grams` of a dye: whole jars of the size last bought, else cost per gram. */
+export function priceDyeOrder(item: any, grams: number): { jars: number | null; jarOz: number | null; price: number | null } {
+    if (!(grams > 0)) return { jars: null, jarOz: null, price: null };
+    const jarOz = parseFloat(String(item?.purchaseOunces));
+    const jarPrice = parseFloat(String(item?.purchasePrice));
+    if (jarOz > 0) {
+        const jars = Math.ceil(grams / (jarOz * OZ_G) - 1e-9);
+        return { jars, jarOz, price: jarPrice >= 0 ? Number((jars * jarPrice).toFixed(2)) : null };
+    }
+    const perG = parseFloat(String(item?.cost)); // dyes store cost per gram
+    return { jars: null, jarOz: null, price: perG > 0 ? Number((grams * perG).toFixed(2)) : null };
 }
 
 /**
@@ -197,7 +215,7 @@ export function planDyeNeeds(batches: any[][], recipes: any[], inventory: any[],
         const short = Math.max(0, e.needed - Math.max(0, e.start));
         const toOrder = Math.max(0, Math.ceil(DYE_LOW_STOCK_GRAMS - e.left - 1e-6));
         return { name: e.item.name, supplier: e.item.supplier || '', needed: Number(e.needed.toFixed(2)),
-            available: Number(e.start.toFixed(2)), short: Number(short.toFixed(2)), toOrder };
+            available: Number(e.start.toFixed(2)), short: Number(short.toFixed(2)), toOrder, ...priceDyeOrder(e.item, toOrder) };
     }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     return { batches: checks, order };
 }

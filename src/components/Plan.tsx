@@ -304,8 +304,11 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
         if (!bySupplier.has(k)) bySupplier.set(k, []);
         bySupplier.get(k)!.push(r);
     });
+    const amount = (r: DyeOrderRow) => r.jars ? `${r.jars} × ${Number(r.jarOz!.toFixed(2))} oz` : `${r.toOrder} g`;
+    const total = toBuy.reduce((t, r) => t + (r.price || 0), 0);
+    const unpriced = toBuy.filter((r) => r.price == null).length;
     const copy = async () => {
-        const text = [...bySupplier.entries()].map(([sup, rs]) => `${sup}\n` + rs.map((r) => `  ${r.toOrder} g ${r.name}`).join('\n')).join('\n\n');
+        const text = [...bySupplier.entries()].map(([sup, rs]) => `${sup}\n` + rs.map((r) => `  ${amount(r)} ${r.name}${r.price != null ? ` — ${money(r.price)}` : ''}`).join('\n')).join('\n\n');
         try { await navigator.clipboard.writeText(text); toast('Dye order copied', 'success'); } catch { toast('Could not copy', 'error'); }
     };
     const head = (
@@ -313,7 +316,8 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
             <th className="py-2 pr-4">Dye</th>
             <th className="py-2 pr-4 text-right" title="Powder the batch plan above uses">This plan</th>
             <th className="py-2 pr-4 text-right" title="Powder in Inventory after your planned Dye Sessions take theirs">On hand</th>
-            <th className="py-2 text-right" title={`Enough for the plan, plus back up to the ${DYE_LOW_STOCK_GRAMS} g low-stock line`}>To order</th>
+            <th className="py-2 pr-4 text-right" title={`Enough for the plan, plus back up to the ${DYE_LOW_STOCK_GRAMS} g low-stock line, in jars of the size you last bought`}>To order</th>
+            <th className="py-2 text-right" title="From the jar price in Inventory, or its cost per gram">Price</th>
         </tr></thead>
     );
     const Row = ({ r }: { r: DyeOrderRow }) => (
@@ -324,7 +328,8 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
             </td>
             <td className="py-2 pr-4 text-right tabular-nums">{grams(r.needed)}</td>
             <td className="py-2 pr-4 text-right tabular-nums">{grams(Math.max(0, r.available))}</td>
-            <td className="py-2 text-right tabular-nums font-semibold">{r.toOrder ? `${r.toOrder} g` : '✓'}</td>
+            <td className="py-2 pr-4 text-right tabular-nums font-semibold" title={r.jars ? `${r.toOrder} g needed` : undefined}>{r.toOrder ? amount(r) : '✓'}</td>
+            <td className="py-2 text-right tabular-nums">{r.toOrder ? (r.price != null ? money(r.price) : '—') : ''}</td>
         </tr>
     );
     return (
@@ -334,7 +339,7 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
                 {toBuy.length > 0 && <button onClick={copy} className="text-sm text-teal-700 border border-teal-200 px-2 py-1 rounded hover:bg-teal-50">📋 Copy list</button>}
             </div>
             <p className="text-sm text-gray-500 mb-4">
-                Dye powder for the batches above, from their recipes, after your planned Dye Sessions take theirs. Orders cover any shortfall plus enough to stay at or above {DYE_LOW_STOCK_GRAMS} g.
+                Dye powder for the batches above, from their recipes, after your planned Dye Sessions take theirs. Orders cover any shortfall plus enough to stay at or above {DYE_LOW_STOCK_GRAMS} g, rounded up to the jar size you last bought (set in Inventory).
             </p>
             {rows.length === 0 ? <p className="text-sm text-gray-600">No dye in Inventory is used by the batches above.</p> : (
                 <>
@@ -345,6 +350,11 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
                                 <div className="overflow-x-auto"><table className="w-full text-sm">{head}<tbody>{rs.map((r) => <Row key={r.name} r={r} />)}</tbody></table></div>
                             </div>
                         ))
+                    )}
+                    {toBuy.length > 0 && (
+                        <div className="text-right text-sm text-gray-700">
+                            Estimated total: <strong>{money(total)}</strong> <span className="text-gray-500">(before shipping{unpriced ? `; ${unpriced} dye${unpriced === 1 ? ' has' : 's have'} no price in Inventory` : ''})</span>
+                        </div>
                     )}
                     {covered.length > 0 && (
                         <div className="mt-3">
