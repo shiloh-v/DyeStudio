@@ -3,7 +3,8 @@ import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
 import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
-import { planDyeShort } from '../lib/dyeUsage';
+import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
+import { planDyeNeeds, type DyeOrderRow, type PlanDyeCheck } from '../lib/dyeUsage';
 import { DEMAND_WINDOWS, demandPrefs, demandSummary, type PlanEdits } from '../lib/demandSummary';
 
 const STOCK_BIASES: StockBias[] = ['demand', 'balanced', 'stock'];
@@ -47,7 +48,8 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
     // ---------- Dye next → draft session ----------
 
     const plan = D.plan;
-    const dyeCheck = useMemo(() => planDyeShort(plan.batches, recipes, inventory, dyeSessions || []), [plan, recipes, inventory, dyeSessions]);
+    const dyeNeeds = useMemo(() => planDyeNeeds(plan.batches, recipes, inventory, dyeSessions || []), [plan, recipes, inventory, dyeSessions]);
+    const dyeCheck = dyeNeeds.batches;
     const planPans = plan.batches.flat().filter((p) => p.type === 'pan' || p.type === 'colorLab');
     const planColorways = [...new Set(planPans.map((p) => p.colorway))];
     const removeColorway = (c: string) => setEdits((e) => ({ ...e, removed: [...new Set([...e.removed, c])], added: e.added.filter((x) => x !== c) }));
@@ -280,6 +282,86 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
 
                     {/* Yarn to order */}
                     <YarnToOrder rows={yarnOrder} toBuy={toBuy} total={yarnOrderCost} horizon={D.horizon} yarnMonths={yarnMonths} setYarnMonths={setYarnMonths} pace={pace} setPace={setPace} />
+
+                    {/* Dye to order */}
+                    {plan.batches.length > 0 && <DyeToOrder rows={dyeNeeds.order} checks={dyeCheck} />}
+        </div>
+    );
+}
+
+const grams = (n: number) => `${Math.abs(n) < 10 ? Number(n.toFixed(1)) : Math.round(n)} g`;
+
+/** Dye powder the batch plan needs, against what's on the shelf after planned sessions. */
+function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeCheck[] }) {
+    const [showCovered, setShowCovered] = useState(false);
+    const toBuy = rows.filter((r) => r.toOrder > 0);
+    const covered = rows.filter((r) => r.toOrder === 0);
+    const untracked = [...new Set(checks.flatMap((c) => c.untracked))].sort();
+    const unknown = [...new Set(checks.flatMap((c) => c.unknown))];
+    const bySupplier = new Map<string, DyeOrderRow[]>();
+    toBuy.forEach((r) => {
+        const k = r.supplier || 'Supplier not set';
+        if (!bySupplier.has(k)) bySupplier.set(k, []);
+        bySupplier.get(k)!.push(r);
+    });
+    const copy = async () => {
+        const text = [...bySupplier.entries()].map(([sup, rs]) => `${sup}\n` + rs.map((r) => `  ${r.toOrder} g ${r.name}`).join('\n')).join('\n\n');
+        try { await navigator.clipboard.writeText(text); toast('Dye order copied', 'success'); } catch { toast('Could not copy', 'error'); }
+    };
+    const head = (
+        <thead><tr className="text-left text-gray-500 border-b">
+            <th className="py-2 pr-4">Dye</th>
+            <th className="py-2 pr-4 text-right" title="Powder the batch plan above uses">This plan</th>
+            <th className="py-2 pr-4 text-right" title="Powder in Inventory after your planned Dye Sessions take theirs">On hand</th>
+            <th className="py-2 text-right" title={`Enough for the plan, plus back up to the ${DYE_LOW_STOCK_GRAMS} g low-stock line`}>To order</th>
+        </tr></thead>
+    );
+    const Row = ({ r }: { r: DyeOrderRow }) => (
+        <tr className="border-b border-gray-100">
+            <td className="py-2 pr-4">
+                {r.name}
+                {r.short > 0 && <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5 whitespace-nowrap" title="The plan uses more than you have">short {grams(r.short)}</span>}
+            </td>
+            <td className="py-2 pr-4 text-right tabular-nums">{grams(r.needed)}</td>
+            <td className="py-2 pr-4 text-right tabular-nums">{grams(Math.max(0, r.available))}</td>
+            <td className="py-2 text-right tabular-nums font-semibold">{r.toOrder ? `${r.toOrder} g` : '✓'}</td>
+        </tr>
+    );
+    return (
+        <div className="bg-white rounded-lg card-shadow p-6">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-1">
+                <h3 className="text-lg font-semibold">🎨 Dye to order</h3>
+                {toBuy.length > 0 && <button onClick={copy} className="text-sm text-teal-700 border border-teal-200 px-2 py-1 rounded hover:bg-teal-50">📋 Copy list</button>}
+            </div>
+            <p className="text-sm text-gray-500 mb-4">
+                Dye powder for the batches above, from their recipes, after your planned Dye Sessions take theirs. Orders cover any shortfall plus enough to stay at or above {DYE_LOW_STOCK_GRAMS} g.
+            </p>
+            {rows.length === 0 ? <p className="text-sm text-gray-600">No dye in Inventory is used by the batches above.</p> : (
+                <>
+                    {toBuy.length === 0 ? <p className="text-sm text-gray-600 mb-2">You have enough dye powder for everything above. 🎉</p> : (
+                        [...bySupplier.entries()].map(([sup, rs]) => (
+                            <div key={sup} className="mb-4">
+                                <div className="text-sm font-semibold text-gray-700 mb-1">{sup}</div>
+                                <div className="overflow-x-auto"><table className="w-full text-sm">{head}<tbody>{rs.map((r) => <Row key={r.name} r={r} />)}</tbody></table></div>
+                            </div>
+                        ))
+                    )}
+                    {covered.length > 0 && (
+                        <div className="mt-3">
+                            <button onClick={() => setShowCovered(!showCovered)} className="text-sm text-teal-700 hover:underline">
+                                {showCovered ? 'Hide' : 'Show'} {covered.length} dye{covered.length === 1 ? '' : 's'} already covered
+                            </button>
+                            {showCovered && <div className="overflow-x-auto mt-2"><table className="w-full text-sm">{head}<tbody>{covered.map((r) => <Row key={r.name} r={r} />)}</tbody></table></div>}
+                        </div>
+                    )}
+                </>
+            )}
+            {(untracked.length > 0 || unknown.length > 0) && (
+                <div className="mt-4 text-sm text-gray-600 space-y-1">
+                    {untracked.length > 0 && <p><strong>Not in Inventory</strong> (can't be checked): {untracked.join(', ')}</p>}
+                    {unknown.length > 0 && <p><strong>No recipe dyes</strong> (not counted): {unknown.join(', ')}</p>}
+                </div>
+            )}
         </div>
     );
 }

@@ -131,31 +131,42 @@ export interface PlanDyeCheck {
     unknown: string[];                          // colorways with no recipe, so their dye can't be counted
 }
 
+export interface DyeOrderRow {
+    name: string;
+    supplier: string;
+    needed: number;     // grams the plan's batches use
+    available: number;  // grams on hand after unfinished sessions take theirs (can be negative)
+    short: number;      // grams the plan can't cover
+    toOrder: number;    // whole grams to buy: the shortfall + back up to the low-stock line
+}
+
 /**
- * Dye powder each planned (not yet created) batch is short of, in plan order:
- * every unfinished session takes its dye first, then batch 1, batch 2, …
+ * Dye powder for planned (not yet created) batches, in plan order: every
+ * unfinished session takes its dye first, then batch 1, batch 2, …
+ * `batches` says what each batch is short of; `order` totals what to buy.
  */
-export function planDyeShort(batches: any[][], recipes: any[], inventory: any[], sessions: any[] = []): PlanDyeCheck[] {
-    const left = new Map<string, number>();  // grams still free per inventory dye
+export function planDyeNeeds(batches: any[][], recipes: any[], inventory: any[], sessions: any[] = []): { batches: PlanDyeCheck[]; order: DyeOrderRow[] } {
     const itemFor = new Map<string, any>();
     const lookup = (nameLc: string) => {
         if (!itemFor.has(nameLc)) itemFor.set(nameLc, findDyeItem(inventory, nameLc) || null);
         return itemFor.get(nameLc);
     };
+    // Per inventory dye: grams free after unfinished sessions, and the plan's running use.
+    const stock = new Map<string, { item: any; start: number; left: number; needed: number }>();
     const stockOf = (item: any) => {
         const k = itemKey(item, '');
-        if (!left.has(k)) left.set(k, toGrams(item.quantity, item.unit || 'g'));
-        return k;
+        if (!stock.has(k)) { const g = toGrams(item.quantity, item.unit || 'g'); stock.set(k, { item, start: g, left: g, needed: 0 }); }
+        return stock.get(k)!;
     };
     sessions.filter((s) => !s.archived).forEach((s) => (s.pans || []).forEach((pan: any) =>
         Object.entries(dyeGramsForPan(pan, liveRecipe(pan, recipes))).forEach(([nameLc, g]) => {
             const item = lookup(nameLc);
             if (!item) return;
-            const k = stockOf(item);
-            left.set(k, (left.get(k) || 0) - g);
+            const e = stockOf(item);
+            e.start -= g; e.left -= g;
         })));
 
-    return batches.map((batch) => {
+    const checks = batches.map((batch) => {
         const need = new Map<string, { item: any; name: string; grams: number }>();
         const untracked = new Set<string>();
         const unknown = new Set<string>();
@@ -173,12 +184,24 @@ export function planDyeShort(batches: any[][], recipes: any[], inventory: any[],
         });
         const short: { name: string; grams: number }[] = [];
         need.forEach(({ item, name, grams }) => {
-            const k = stockOf(item);
-            const have = Math.max(0, left.get(k) || 0);
+            const e = stockOf(item);
+            const have = Math.max(0, e.left);
             if (grams > have + 1e-6) short.push({ name, grams: Number((grams - have).toFixed(2)) });
-            left.set(k, (left.get(k) || 0) - grams);
+            e.left -= grams; e.needed += grams;
         });
         short.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
         return { short, untracked: [...untracked].sort(), unknown: [...unknown] };
     });
+
+    const order: DyeOrderRow[] = [...stock.values()].filter((e) => e.needed > 0).map((e) => {
+        const short = Math.max(0, e.needed - Math.max(0, e.start));
+        const toOrder = Math.max(0, Math.ceil(DYE_LOW_STOCK_GRAMS - e.left - 1e-6));
+        return { name: e.item.name, supplier: e.item.supplier || '', needed: Number(e.needed.toFixed(2)),
+            available: Number(e.start.toFixed(2)), short: Number(short.toFixed(2)), toOrder };
+    }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    return { batches: checks, order };
 }
+
+/** What each planned batch is short of (see planDyeNeeds). */
+export const planDyeShort = (batches: any[][], recipes: any[], inventory: any[], sessions: any[] = []) =>
+    planDyeNeeds(batches, recipes, inventory, sessions).batches;
