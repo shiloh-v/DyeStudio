@@ -1404,6 +1404,11 @@ export function planRestock(input: RestockPlanInput) {
         const k = comboKey(colorway, b, Number(h));
         return (input.supply?.onHand.get(k) || 0) + (input.supply?.coming.get(k) || 0);
     };
+    const planHave = new Map<string, number>();
+    const notePlanned = (pans: any[]) => pans.forEach((p: any) => (p.type === 'pan' ? p.yarns || [] : []).forEach((y: any) => {
+        const k = comboKey(p.colorway, y.base, Number(y.hankSize));
+        planHave.set(k, (planHave.get(k) || 0) + (Number(y.quantity) || 0));
+    }));
     const boundsFor = (colorway: string, combo: string) => dyeBounds(Number(combo.split('||')[1]) || 0, haveDyed(colorway, combo));
     // Retired colors are never planned — under their current or any old name.
     const retired = (c: string) => isRetired(findRecipeByName(recipes, c));
@@ -1456,7 +1461,9 @@ export function planRestock(input: RestockPlanInput) {
         isSpecialty: (b) => isSpecialtyBase(b, ctx.catalog),
         stock: new Map(shelfAtStart),
         stockWeight,
-        have: haveDyed,
+        // Skeins earlier batches of this plan already dye count too, so a
+        // later batch never pushes a color past the top of its range.
+        have: (cw, combo) => haveDyed(cw, combo) + (planHave.get(comboKey(cw, ...combo.split('||') as [string, any])) || 0),
     };
     const itemsOf = (list: typeof base, c: string) => list.filter((x) => x.colorway === c);
     // Colors only below the stock floor (every dye-next row is a floor row —
@@ -1476,6 +1483,9 @@ export function planRestock(input: RestockPlanInput) {
     // goes to the back of the line. Skips colorways already in this plan or
     // in an upcoming session.
     let fillerNames: string[] = [];
+    // Every active color, best sellers with the least stock first: tops up
+    // racks still free once fillers run out (a color may then be in two batches).
+    let rackFillNames: string[] = [];
     if (input.fill) {
         const taken = new Set([...base.map((c) => c.colorway), ...labByName.keys()]);
         for (const sess of input.sessions || []) {
@@ -1515,6 +1525,12 @@ export function planRestock(input: RestockPlanInput) {
         fillerNames.push(...recipes.map((r) => r.name!)
             .filter((c) => ok(c) && !sellers.has(c))
             .sort((a, b) => (have.get(a) || 0) - (have.get(b) || 0) || a.localeCompare(b)));
+        const active = (c: string) => c && !removed.has(c) && recipes.some((r) => r.name === c) && !retired(c);
+        const sellerNames = [...new Set([...byColorway(input.inWindow), ...byColorway(input.units)].map((a) => a.colorway!))].filter(active)
+            .sort((a, b) => byCover(a, b) || (sold.get(b) || 0) - (sold.get(a) || 0) || (allTime.get(b) || 0) - (allTime.get(a) || 0));
+        const sellerSet = new Set(sellerNames);
+        rackFillNames = [...sellerNames, ...recipes.map((r) => r.name!).filter((c) => active(c) && !sellerSet.has(c))
+            .sort((a, b) => (have.get(a) || 0) - (have.get(b) || 0) || a.localeCompare(b))];
     }
 
     // Which colorways share a batch (≤ MAX_COMBOS_PER_BATCH combos each), then
@@ -1572,6 +1588,7 @@ export function planRestock(input: RestockPlanInput) {
     const built = slots.map((slot, bi) => {
         const list = slot.colorways.flatMap((c) => (fillerSet.has(c) ? [asEmpty(c)] : itemsOf(base, c)));
         const built = buildRestockPans(list, recipes, { ...restockOpts, combos: slot.combos });
+        notePlanned(built.pans);
         topUps += built.topUps;
         built.unplanned.forEach((c) => { if (!fillerSet.has(c)) unplanned.push(c); });
         extras.push(...slot.colorways.filter((c) => fillerSet.has(c) && built.pans.some((p) => p.colorway === c)));
@@ -1627,6 +1644,7 @@ export function planRestock(input: RestockPlanInput) {
         }
         if (!best.got.length) continue;
         const add = buildRestockPans(best.got.flatMap((c) => unmet(c)), recipes, { ...restockOpts, combos: best.combos });
+        notePlanned(add.pans);
         topUps += add.topUps;
         const extra = add.pans.map((p) => ({ ...p, id: stamp + seq++ / 1000 }));
         if (!extra.length) continue;
@@ -1637,6 +1655,34 @@ export function planRestock(input: RestockPlanInput) {
         pans.push(...extra);
         b.repeats.push(...new Set(extra.map((p: any) => p.colorway)));
         b.load = sortPansInDyeOrder([...b.load, ...extra], recipes, input.inventory);
+    }
+    // Never leave a rack empty: racks still free take a top-up pair of the
+    // next color in line (rackFillNames) that can make a full pair on this
+    // batch's combos within its restock range.
+    for (const b of built) {
+        const inBatch = new Set(b.load.map((p: any) => p.colorway).filter(Boolean));
+        let room = b.slot.cap - inBatch.size;
+        if (room <= 0) continue;
+        const combos = combosOf(b.load);
+        let textured = 2 * [...inBatch].filter(texturedName).length;
+        const fill: any[] = [];
+        for (const c of rackFillNames) {
+            if (room <= 0) break;
+            if (inBatch.has(c)) continue;
+            if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
+            const add = buildRestockPans([asEmpty(c)], recipes, { ...restockOpts, combos: combos.length ? combos : undefined });
+            if (!add.pans.length) continue;
+            notePlanned(add.pans);
+            topUps += add.topUps;
+            fill.push(...add.pans.map((p) => ({ ...p, id: stamp + seq++ / 1000 })));
+            inBatch.add(c);
+            if (texturedName(c)) textured += 2;
+            if (!extras.includes(c)) extras.push(c);
+            room--;
+        }
+        if (!fill.length) continue;
+        pans.push(...fill);
+        b.load = sortPansInDyeOrder([...b.load, ...fill], recipes, input.inventory);
     }
     // Dye what's on the shelf first: batches your undyed yarn already covers
     // (after what planned sessions use) go first, in urgency order; the rest
