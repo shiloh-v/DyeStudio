@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-type Photo = { id?: string | number; data: string; label?: string; base?: string };
+type Photo = { id?: string | number; data: string; label?: string; base?: string; size?: number };
 
 // Every photo on a recipe/sketch (falls back to the legacy single `photo`).
 export function photosOf(src: { photos?: Photo[]; photo?: string } | null | undefined): Photo[] {
@@ -35,7 +35,7 @@ export function PanPhotos({ photos, alt }: { photos: Photo[]; alt?: string }) {
                             style={{ height: '200px', width: 'auto', maxWidth: '300px', objectFit: 'contain' }}
                         />
                         <p className="text-xs text-gray-600 mt-1 text-center truncate" style={{ maxWidth: '150px', margin: '4px auto 0' }}>
-                            {showLabel(p) ? p.label + (p.base ? ` · ${p.base}` : '') : `Photo ${i + 1}`}
+                            {showLabel(p) ? p.label + (p.base ? ` · ${p.base}` : '') + (p.size ? ` ${p.size}g` : '') : `Photo ${i + 1}`}
                         </p>
                     </button>
                 ))}
@@ -91,7 +91,7 @@ function PhotoViewer({ photos, start, alt, onClose }: { photos: Photo[]; start: 
         <div className="fixed inset-0 z-50 flex flex-col" style={{ background: 'rgba(0,0,0,0.95)' }} role="dialog" aria-modal="true">
             <div className="flex items-center justify-between px-4 py-3 text-white">
                 <span className="text-sm">
-                    {idx + 1} / {photos.length}{cur && showLabel(cur) ? ` · ${cur.label}${cur.base ? ` · ${cur.base}` : ''}` : ''}
+                    {idx + 1} / {photos.length}{cur && showLabel(cur) ? ` · ${cur.label}${cur.base ? ` · ${cur.base}` : ''}${cur.size ? ` ${cur.size}g` : ''}` : ''}
                 </span>
                 <button type="button" onClick={onClose} className="text-2xl leading-none px-3 py-1 rounded hover:bg-white/10" aria-label="Close">✕</button>
             </div>

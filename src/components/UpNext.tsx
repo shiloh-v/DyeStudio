@@ -1292,7 +1292,7 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                                     {currentPan.type !== 'colorLab' && currentPan.recipeId && currentRecipe && (
                                         <MissingPhotos missing={missingPhotos(
                                             photosOf(currentRecipe), settings, 'dyeDay', {
-                                                bases: (currentPan.yarns || []).map(y => y.base).filter(Boolean),
+                                                yarns: currentPan.yarns || [],
                                                 canonical: b => canonicalYarnRef(b, _yarnCatalog),
                                                 colorType: currentRecipe.colorType,
                                             },

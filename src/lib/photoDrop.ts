@@ -43,7 +43,7 @@ export async function readImageFiles(fileList: FileList | File[] | null): Promis
     return dataUrls;
 }
 
-type Photo = { id: number; data: string; label?: string; base?: string };
+type Photo = { id: number; data: string; label?: string; base?: string; size?: number };
 
 // Append new photo data URLs to a form's photos, labeling each by its position.
 export function appendPhotos<T extends { photos?: Photo[]; photo?: string }>(

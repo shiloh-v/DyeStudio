@@ -412,13 +412,12 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                     </div>
                 )}
                 
-            {/* Skeins are dry now — time for the skein photos */}
-            {status === 'ready' && batch.recipeId && (() => {
+            {/* Photo reminders: skein shots once dry (Ready), labeled shots once labeled */}
+            {(status === 'ready' || status === 'labeled') && batch.recipeId && (() => {
                 const recipe = recipes.find(r => r.id === parseInt(batch.recipeId));
                 if (!recipe) return null;
-                const bases = (batch.yarnDetails || []).map(y => y.base).filter(Boolean);
-                const missing = missingPhotos(photosOf(recipe), settings, 'labeling', {
-                    bases, canonical: b => canonicalYarnRef(b, _yarnCatalog), colorType: recipe.colorType,
+                const missing = missingPhotos(photosOf(recipe), settings, status === 'ready' ? 'labeling' : 'labeled', {
+                    yarns: batch.yarnDetails || [], canonical: b => canonicalYarnRef(b, _yarnCatalog), colorType: recipe.colorType,
                 });
                 return <MissingPhotos missing={missing} compact />;
             })()}
