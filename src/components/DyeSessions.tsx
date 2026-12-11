@@ -1607,9 +1607,9 @@ export function DyeSessions({ dyeSessions, saveDyeSessions, recipes, inventory, 
                                                 <div className="w-20 h-20 rounded border flex-shrink-0 bg-amber-100 flex items-center justify-center">
                                                     <span className="text-3xl">🎲</span>
                                                 </div>
-                                            ) : panMainPhoto(pan, recipes, colorSketches) ? (
+                                            ) : panMainPhoto(pan, recipes, colorSketches, canon) ? (
                                                 <img 
-                                                    src={panMainPhoto(pan, recipes, colorSketches)} 
+                                                    src={panMainPhoto(pan, recipes, colorSketches, canon)} 
                                                     alt={pan.colorway}
                                                     className="w-20 h-20 object-cover rounded border"
                                                 />
@@ -2223,9 +2223,9 @@ className="border-l-4 border-teal-500 bg-teal-50 rounded p-3 flex gap-3"
       </div>
     );
   })()
-) : panMainPhoto(pan, recipes, colorSketches) ? (
+) : panMainPhoto(pan, recipes, colorSketches, canon) ? (
   <img
-    src={panMainPhoto(pan, recipes, colorSketches)}
+    src={panMainPhoto(pan, recipes, colorSketches, canon)}
     alt={pan.colorway}
     className="w-12 h-12 object-cover rounded border flex-shrink-0"
   />

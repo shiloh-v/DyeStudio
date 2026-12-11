@@ -777,7 +777,8 @@ export function ColorLab({ colorSketches, saveColorSketches, settings, inventory
                             <img
                                 src={sketch.photo}
                                 alt={`${sketch.colorId} reference`}
-                                className="w-full h-40 object-cover rounded-lg border mb-3"
+                                className="block mx-auto max-w-full rounded-lg border mb-3"
+                                style={{ maxHeight: '340px' }}
                             />
                         )}
 
