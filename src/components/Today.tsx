@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { DateUtils, byPlannedDate } from '../lib/dates';
-import { isStocked, isSessionFinished } from '../lib/batches';
+import { isStocked, isSessionFinished, isLoss } from '../lib/batches';
 import { isLowStock } from '../lib/lowStock';
 import { demandSummary, periodStats } from '../lib/demandSummary';
 import { byColorway, isResolved, normText, resolveName, windowUnits } from '../lib/demand';
@@ -62,10 +62,10 @@ export function Today({ recipes, inventory, batches, sales, kits, settings, dyeS
     const drafts = live.filter((s) => s.needsReview || !s.date);
     if (drafts.length) actions.push({ icon: '📋', text: `${plural(drafts.length, 'draft session')} to review and date`, sub: drafts.map((s) => s.name).join(', '), tab: 'sessions' });
 
-    const ready = batches.filter((b) => b.status === 'ready').length;
-    const drying = batches.filter((b) => b.status === 'drying').length;
-    const dyeing = batches.filter((b) => b.status === 'dyeing').length;
-    const labeled = batches.filter((b) => b.status === 'labeled').length;
+    const ready = batches.filter((b) => b.status === 'ready' && !isLoss(b)).length;
+    const drying = batches.filter((b) => b.status === 'drying' && !isLoss(b)).length;
+    const dyeing = batches.filter((b) => b.status === 'dyeing' && !isLoss(b)).length;
+    const labeled = batches.filter((b) => b.status === 'labeled' && !isLoss(b)).length;
     if (ready || drying || dyeing || labeled) {
         actions.push({
             icon: '🔄',
@@ -138,7 +138,7 @@ export function Today({ recipes, inventory, batches, sales, kits, settings, dyeS
     const prev = periodStats(D.lines, D.units, today, 30, 30);
     const delta = (a: number, b: number) => (b > 0 ? Math.round(((a - b) / b) * 100) : null);
     const top = byColorway(windowUnits(D.units, today, 30)).slice(0, 5);
-    const stockedSkeins = batches.filter(isStocked).length;
+    const stockedSkeins = batches.filter((b) => isStocked(b) && !isLoss(b)).length;
 
     const dateLabel = new Date(today + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 

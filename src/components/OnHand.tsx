@@ -152,7 +152,7 @@ export function OnHand({ sales, batches, recipes, kits, settings, inventory, dye
                         <h3 className="text-lg font-semibold">✨ Studio one-offs</h3>
                         <span className="text-sm text-gray-600 tabular-nums">{S.oneOffSkeins} skeins · {money0(S.oneOffValue)}</span>
                     </div>
-                    <p className="text-xs text-gray-500 mb-2">Seconds and Misfit skeins. They're counted in the totals above but never planned for dyeing. Priced at what each listing sold for over the past year.</p>
+                    <p className="text-xs text-gray-500 mb-2">Misfit skeins. They're counted in the totals above but never planned for dyeing. Priced at what each listing sold for over the past year.</p>
                     <ul className="divide-y divide-gray-200 text-sm">
                         {S.oneOffs.map((o) => (
                             <li key={o.name} className="flex justify-between gap-3 py-1.5">

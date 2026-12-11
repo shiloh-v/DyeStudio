@@ -23,9 +23,9 @@ export function stockedBatches(batches: Batch[]): Batch[] {
     return (batches || []).filter(isStocked);
 }
 
-/** Batches still moving through the pipeline (not yet stocked). */
+/** Batches still moving through the pipeline (not yet stocked, not written off). */
 export function activeBatches(batches: Batch[]): Batch[] {
-    return (batches || []).filter((b) => !isStocked(b));
+    return (batches || []).filter((b) => !isStocked(b) && !isLoss(b));
 }
 
 /**
@@ -56,58 +56,86 @@ export function isSessionFinished(
     return !!session && (!!session.archived || sessionHasBatches(session, batches));
 }
 
-// ---------- Studio Improv ----------
+// ---------- Outcomes: Studio Improv, Studio Seconds, Loss ----------
 
 /**
- * Skeins that didn't turn out as planned (or were played with) are sold under
- * the "Studio Improv" listings instead of their recipe's color. The call is
- * made at labeling: the batch gets `studioImprov: true`, and from then on it
- * counts as the "Studio Improv" color everywhere sales and stock are matched
- * (Demand, On hand, packing slips), not as the recipe it was dyed from. The
- * recipe link is kept so the card can still say what it was dyed as.
+ * Not every skein sells as the color it was dyed as. The call is made when the
+ * skeins are dry / being labeled, and stamped on the batch as `outcome`:
+ *   * 'improv'  — didn't turn out as planned (or was played with): sold under
+ *                 the "Studio Improv" listings.
+ *   * 'seconds' — visual oopsies, sold at a discount under "Studio Seconds".
+ *   * 'loss'    — can't be sold (too tangled…): written off. Leaves the board
+ *                 and stock; its cost is tracked as a loss.
+ * Improv and Seconds count as their own COLOR everywhere sales and stock are
+ * matched (Demand, On hand, packing slips), not as the recipe. The recipe link
+ * is kept so the card can still say what it was dyed as.
  */
+export type BatchOutcome = 'improv' | 'seconds' | 'loss';
+
 export const STUDIO_IMPROV = 'Studio Improv';
+export const STUDIO_SECONDS = 'Studio Seconds';
 
-export const isStudioImprov = (b: { studioImprov?: any } | null | undefined): boolean => !!b?.studioImprov;
+export const OUTCOMES: Record<BatchOutcome, { label: string; emoji: string; suffix: string; help: string }> = {
+    improv: { label: STUDIO_IMPROV, emoji: '🎲', suffix: 'SI', help: "Didn't turn out as planned, or just playing around" },
+    seconds: { label: STUDIO_SECONDS, emoji: '🏷️', suffix: 'SS', help: 'Visual oopsies, sold at a discount' },
+    loss: { label: 'Loss', emoji: '🗑️', suffix: 'L', help: "Can't be sold (too tangled…) — written off" },
+};
 
-/** The color a batch is SOLD as: Studio Improv when flagged, else its recipe's current name. */
+/** Colors that are sold and stocked but never dyed on purpose (never suggested). */
+export const OUTCOME_COLORS = [STUDIO_IMPROV, STUDIO_SECONDS];
+
+export const batchOutcome = (b: { outcome?: any } | null | undefined): BatchOutcome | null =>
+    b?.outcome && b.outcome in OUTCOMES ? b.outcome : null;
+export const isLoss = (b: { outcome?: any } | null | undefined): boolean => batchOutcome(b) === 'loss';
+
+/** The color a batch is SOLD as: Studio Improv / Seconds when marked, else its recipe's current name. */
 export function batchColorName(b: any, recipes: any[], sketches?: any[]): string {
-    return isStudioImprov(b) ? STUDIO_IMPROV : currentColorName(b, recipes, sketches);
+    const o = batchOutcome(b);
+    return o === 'improv' || o === 'seconds' ? OUTCOMES[o].label : currentColorName(b, recipes, sketches);
 }
 
-/** Shopify listing / sale line names sold as Studio Improv. */
-export const isStudioImprovName = (name: any): boolean => /\bstudio\s+improv\b/i.test(String(name ?? ''));
+/** Which outcome color a Shopify listing / sale line name is sold as, if any. */
+export function outcomeColorOfName(name: any): string | null {
+    const t = String(name ?? '');
+    if (/\bstudio\s+improv\b/i.test(t)) return STUDIO_IMPROV;
+    if (/\bstudio\s+seconds?\b/i.test(t)) return STUDIO_SECONDS;
+    return null;
+}
 
 type SplitBatch = Record<string, any>;
 
 /** "B-007" → "B-007-SI" (then "-SI2", "-SI3"… if that's taken by an earlier split). */
-function improvBatchId(batchId: string, taken: string[]): string {
+function splitBatchId(batchId: string, suffix: string, taken: string[]): string {
     const used = new Set(taken);
     for (let n = 1; ; n++) {
-        const id = `${batchId}-SI${n === 1 ? '' : n}`;
+        const id = `${batchId}-${suffix}${n === 1 ? '' : n}`;
         if (!used.has(id)) return id;
     }
 }
 const qtyOf = (y: any) => parseInt(String(y?.quantity ?? 0)) || 0;
-const skeinsOf = (b: SplitBatch) =>
+export const skeinsOf = (b: SplitBatch) =>
     b.yarnDetails?.length ? b.yarnDetails.reduce((s: number, y: any) => s + qtyOf(y), 0) : parseInt(String(b.skeins)) || 0;
 
 /**
- * Split some skeins of a batch off as Studio Improv. `improvQty[i]` is how many
- * skeins of `yarnDetails[i]` go to improv (for a batch without yarn details,
- * `improvQty[0]` is a plain skein count). All of them → the batch itself is
- * flagged; some → returns [kept, improv] with costs divided per skein.
- * Returns null when nothing is moved.
+ * Give some skeins of a batch an outcome. `qty[i]` is how many skeins of
+ * `yarnDetails[i]` (for a batch without yarn details, `qty[0]` is a plain
+ * skein count). All of them → the batch itself is marked; some → returns
+ * [kept, split] with costs divided per skein. `extra` is stamped on the
+ * marked batch (e.g. outcomeNote). Returns null when nothing is moved.
  */
-export function splitStudioImprov(batch: SplitBatch, improvQty: number[], newId: number, takenBatchIds: string[] = []): SplitBatch[] | null {
+export function splitOutcome(
+    batch: SplitBatch, outcome: BatchOutcome, qty: number[], newId: number,
+    takenBatchIds: string[] = [], extra: Record<string, any> = {},
+): SplitBatch[] | null {
     const details: any[] = batch.yarnDetails?.length ? batch.yarnDetails : [];
     const total = skeinsOf(batch);
     const want = details.length
-        ? details.map((y, i) => Math.max(0, Math.min(qtyOf(y), Math.round(improvQty[i] || 0))))
-        : [Math.max(0, Math.min(total, Math.round(improvQty[0] || 0)))];
+        ? details.map((y, i) => Math.max(0, Math.min(qtyOf(y), Math.round(qty[i] || 0))))
+        : [Math.max(0, Math.min(total, Math.round(qty[0] || 0)))];
     const moved = want.reduce((s, n) => s + n, 0);
+    const mark = { outcome, outcomeAt: new Date().toISOString(), ...extra };
     if (moved <= 0) return null;
-    if (moved >= total) return [{ ...batch, studioImprov: true }];
+    if (moved >= total) return [{ ...batch, ...mark }];
 
     // Per-skein costs when the batch has them; otherwise an even split.
     const cb: any = batch.costBreakdown || null;
@@ -118,17 +146,17 @@ export function splitStudioImprov(batch: SplitBatch, improvQty: number[], newId:
         take.set(k, (take.get(k) || 0) + want[i]);
     });
     const keptPer: any[] = [];
-    const improvPer: any[] = [];
+    const splitPer: any[] = [];
     for (const d of per) {
         const k = `${d.base}||${Number(d.hankSize) || 0}`;
         const n = take.get(k) || 0;
-        if (n > 0) { improvPer.push(d); take.set(k, n - 1); } else keptPer.push(d);
+        if (n > 0) { splitPer.push(d); take.set(k, n - 1); } else keptPer.push(d);
     }
     const sum = (a: any[]) => a.reduce((s, d) => s + (Number(d.cost) || 0), 0);
     const totalCost = Number(batch.totalCost) || 0;
-    const exact = per.length === total && improvPer.length === moved;
-    const improvCost = exact ? sum(improvPer) : (totalCost * moved) / total;
-    const keptCost = totalCost - improvCost;
+    const exact = per.length === total && splitPer.length === moved;
+    const splitCost = exact ? sum(splitPer) : (totalCost * moved) / total;
+    const keptCost = totalCost - splitCost;
     const share = (skeinFrac: number, cost: number, skeins: number, skeinDetails: any[]) => {
         if (!cb) return undefined;
         // Parts (yarn, dye…) follow the cost share so they still add up to the total.
@@ -141,7 +169,7 @@ export function splitStudioImprov(batch: SplitBatch, improvQty: number[], newId:
 
     const keptSkeins = total - moved;
     const keptDetails = details.map((y, i) => ({ ...y, quantity: qtyOf(y) - want[i] })).filter((y) => qtyOf(y) > 0);
-    const improvDetails = details.map((y, i) => ({ ...y, quantity: want[i] })).filter((y) => qtyOf(y) > 0);
+    const splitDetails = details.map((y, i) => ({ ...y, quantity: want[i] })).filter((y) => qtyOf(y) > 0);
     const kept = {
         ...batch,
         skeins: keptSkeins,
@@ -149,18 +177,18 @@ export function splitStudioImprov(batch: SplitBatch, improvQty: number[], newId:
         ...(cb ? { costBreakdown: share(keptSkeins / total, keptCost, keptSkeins, keptPer) } : {}),
         ...(batch.totalCost != null ? { totalCost: round(keptCost), costPerSkein: round(keptCost / keptSkeins) } : {}),
     };
-    const improv = {
+    const split = {
         ...batch,
+        ...mark,
         id: newId,
-        studioImprov: true,
         skeins: moved,
-        ...(batch.batchId ? { batchId: improvBatchId(String(batch.batchId), takenBatchIds) } : {}),
-        ...(details.length ? { yarnDetails: improvDetails } : {}),
-        ...(cb ? { costBreakdown: share(moved / total, improvCost, moved, improvPer) } : {}),
-        ...(batch.totalCost != null ? { totalCost: round(improvCost), costPerSkein: round(improvCost / moved) } : {}),
+        ...(batch.batchId ? { batchId: splitBatchId(String(batch.batchId), OUTCOMES[outcome].suffix, takenBatchIds) } : {}),
+        ...(details.length ? { yarnDetails: splitDetails } : {}),
+        ...(cb ? { costBreakdown: share(moved / total, splitCost, moved, splitPer) } : {}),
+        ...(batch.totalCost != null ? { totalCost: round(splitCost), costPerSkein: round(splitCost / moved) } : {}),
         // The split-off skeins start with no notes of their own.
         batchNotes: '',
         notesUsedAt: null,
     };
-    return [kept, improv];
+    return [kept, split];
 }

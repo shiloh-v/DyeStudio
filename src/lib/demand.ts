@@ -12,15 +12,15 @@
 
 import type { Batch, Kit, Recipe, Settings, YarnBase } from '../types';
 import { canonicalYarnRef, matchesYarnBase } from './yarnMatch';
-import { isStocked, isSessionFinished, isStudioImprov, isStudioImprovName, STUDIO_IMPROV } from './batches';
+import { isStocked, isSessionFinished, isLoss, batchOutcome, outcomeColorOfName, OUTCOMES, STUDIO_IMPROV } from './batches';
 import { isCountable, isOwnBrand, lineRevenue, type SaleLine, type InventorySnapshot } from './shopify';
 import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
 
 export interface ShopifyMapping {
-    // 'improv' = sold as the Studio Improv color (for listings whose name
-    // doesn't say "Studio Improv"; ones that do are matched automatically).
-    kind?: 'colorway' | 'kit' | 'ignore' | 'improv';
+    // 'improv' / 'seconds' = sold as the Studio Improv / Studio Seconds color
+    // (for listings whose name doesn't say so; ones that do match automatically).
+    kind?: 'colorway' | 'kit' | 'ignore' | 'improv' | 'seconds';
     recipeId?: number;
     kitId?: number;
     base?: string;
@@ -127,17 +127,19 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
     const key = normText(name);
     const m = ctx.map[key] || {};
 
-    // Studio Improv is tracked as its own color (no recipe): skeins flagged
-    // improv in the Pipeline are stocked under it, so its sales count against
-    // them. A "Studio Improv" listing matches even if it was mapped to Ignore
-    // before improv became a color; mapping it to a colorway or kit still wins.
-    const improv = m.kind === 'improv' || (isStudioImprovName(name) && m.kind !== 'colorway' && m.kind !== 'kit');
-    if (!improv && m.kind === 'ignore') return { kind: 'ignore', manual: true };
+    // Studio Improv and Studio Seconds are tracked as colors of their own (no
+    // recipe): skeins marked so in the Pipeline are stocked under them, so
+    // their sales count against them. A listing named that way matches even if
+    // it was mapped to Ignore before; mapping it to a colorway or kit still wins.
+    const outcomeColor = m.kind === 'improv' ? STUDIO_IMPROV
+        : m.kind === 'seconds' ? OUTCOMES.seconds.label
+        : m.kind !== 'colorway' && m.kind !== 'kit' ? outcomeColorOfName(name) : null;
+    if (!outcomeColor && m.kind === 'ignore') return { kind: 'ignore', manual: true };
 
     let out: Resolved = { kind: 'unknown' };
 
-    if (improv) {
-        out = { kind: 'colorway', colorway: STUDIO_IMPROV, ...(m.kind === 'improv' ? { manual: true } : {}) };
+    if (outcomeColor) {
+        out = { kind: 'colorway', colorway: outcomeColor, ...(m.kind === 'improv' || m.kind === 'seconds' ? { manual: true } : {}) };
     } else if (m.kind === 'kit' && m.kitId != null) {
         const kit = ctx.kits.find((k) => Number(k.id) === Number(m.kitId));
         if (kit) out = { kind: 'kit', kitId: kit.id, kitName: kit.name, manual: true };
@@ -323,7 +325,8 @@ export function monthlyUnits(units: Unit[], months: string[], colorway?: string)
 // ---------- Supply (on hand + in progress) ----------
 
 function batchColorway(b: Batch, recipes: Recipe[]): string {
-    if (isStudioImprov(b)) return STUDIO_IMPROV;
+    const o = batchOutcome(b);
+    if (o === 'improv' || o === 'seconds') return OUTCOMES[o].label;
     const r = b.recipeId != null ? recipes.find((x) => String(x.id) === String(b.recipeId)) : undefined;
     return r?.name || b.recipeName || b.colorway || '';
 }
@@ -332,7 +335,7 @@ function batchColorway(b: Batch, recipes: Recipe[]): string {
 function batchSkeins(batches: Batch[], ctx: DemandContext, pred: (b: Batch) => boolean) {
     const out = new Map<string, { qty: number; firstDate: string }>();
     for (const b of batches || []) {
-        if (!pred(b)) continue;
+        if (!pred(b) || isLoss(b)) continue; // written-off skeins are neither stock nor coming
         const cw = batchColorway(b, ctx.recipes);
         if (!cw) continue;
         const date = b.soldDate || b.startDate || '';
@@ -629,6 +632,7 @@ export function costLookup(batches: Batch[], ctx: DemandContext) {
         v.sum += c; v.n++; m.set(k, v);
     };
     for (const b of batches || []) {
+        if (isLoss(b)) continue; // what sold skeins cost, not what was written off
         const cw = batchColorway(b, ctx.recipes);
         const details = (b.costBreakdown as any)?.skeinDetails;
         if (Array.isArray(details) && details.length) {

@@ -9,9 +9,9 @@ import { isCountable, isOwnBrand, lineRevenue, type InventorySnapshot } from './
 
 // Studio one-offs: one-of-a-kind skeins sold under a single listing per base.
 // They're real stock with real value, but never part of dye planning. Studio
-// Improv isn't one of them any more: it's tracked as a color (batches flagged
-// improv in the Pipeline), so it gets a normal row.
-const ONE_OFF = /\bstudio\s+(seconds?|misfits?)\b/i;
+// Improv and Studio Seconds aren't among them any more: they're tracked as
+// colors (batches marked so in the Pipeline), so they get normal rows.
+const ONE_OFF = /\bstudio\s+misfits?\b/i;
 export const isOneOff = (name: string) => ONE_OFF.test(name || '');
 
 export interface OneOffRow { name: string; onHand: number; price: number; value: number }

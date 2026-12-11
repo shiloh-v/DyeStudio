@@ -127,7 +127,9 @@ export interface Batch {
   totalCost?: number;
   costPerSkein?: number;
   isAdHoc?: boolean;
-  studioImprov?: boolean;  // sold as the "Studio Improv" color, not its recipe (set at labeling; see lib/batches.ts)
+  outcome?: 'improv' | 'seconds' | 'loss' | null; // sold as Studio Improv / Studio Seconds, or written off (see lib/batches.ts)
+  outcomeAt?: string;      // when the outcome was set
+  outcomeNote?: string;    // why (e.g. "too tangled")
   salePrice?: number;      // expected/list price set when stocked (basis for projected margin)
   pricePerSkein?: number;
   profit?: number;         // projected: salePrice - totalCost
@@ -264,6 +266,6 @@ export interface Settings {
   dyeCatalog?: DyeCatalogEntry[];
   // Shopify demand: manual line-name → colorway/kit/base/size overrides, and the
   // last uploaded Shopify stock-level snapshot. See src/lib/demand.ts.
-  shopifyMap?: Record<string, { kind?: 'colorway' | 'kit' | 'ignore' | 'improv'; recipeId?: number; kitId?: number; base?: string; hankSize?: number }>;
+  shopifyMap?: Record<string, { kind?: 'colorway' | 'kit' | 'ignore' | 'improv' | 'seconds'; recipeId?: number; kitId?: number; base?: string; hankSize?: number }>;
   shopifyInventory?: { importedAt: string; rows: { name: string; sku: string; available: number }[] } | null;
 }
