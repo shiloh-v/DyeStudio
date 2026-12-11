@@ -26,6 +26,7 @@ export interface SlipLine {
 export interface PackingSlip {
     lines: SlipLine[];
     totals: { base: string; hankSize: number; qty: number }[];
+    byColor: { colorway: string; qty: number }[];
     skeins: number;
     batchIds: string[];
 }
@@ -85,7 +86,15 @@ export function buildPackingSlip(batches: Batch[], recipes: any[], settings: any
         t.set(k, row);
     }
     const totals = [...t.values()].sort((a, b) => a.base.localeCompare(b.base) || b.hankSize - a.hankSize);
-    return { lines, totals, skeins: lines.reduce((s, l) => s + l.qty, 0), batchIds };
+    const c = new Map<string, { colorway: string; qty: number }>();
+    for (const l of lines) {
+        const k = l.colorway.toLowerCase();
+        const row = c.get(k) || { colorway: l.colorway, qty: 0 };
+        row.qty += l.qty;
+        c.set(k, row);
+    }
+    const byColor = [...c.values()].sort((a, b) => a.colorway.localeCompare(b.colorway));
+    return { lines, totals, byColor, skeins: lines.reduce((s, l) => s + l.qty, 0), batchIds };
 }
 
 const esc = (s: any) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -113,6 +122,9 @@ export function packingSlipHtml(slip: PackingSlip, settings: any, today = DateUt
 
     const totalRows = slip.totals.map((t) => `
         <tr><td>${esc(t.base || 'Base not recorded')}${t.hankSize ? ` ${esc(sizeText(t.hankSize, settings))}` : ''}</td><td class="r num">${t.qty}</td></tr>`).join('');
+
+    const colorRows = slip.byColor.map((c) => `
+        <tr><td>${esc(c.colorway)}</td><td class="r num">${c.qty}</td></tr>`).join('');
 
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -150,6 +162,7 @@ tr.sum td { border-bottom: 0; font-weight: 700; }
 .sign div { display: grid; grid-template-columns: 124px 1fr; align-items: end; gap: 8px; }
 .sign span.l { border-bottom: 1px solid #1c2626; height: 20px; }
 .notes { border: 1px solid #cfdcda; border-radius: 6px; min-height: 80px; padding: 6px 10px; }
+.gap { margin-top: 16px; }
 .batches { color: #5d6e6c; font-size: 11.5px; }
 @media print {
   @page { size: letter; margin: 0.45in; }
@@ -172,6 +185,8 @@ tr.sum td { border-bottom: 0; font-weight: 700; }
 </section>
 <section class="foot">
 <div class="wrap"><h2>By base</h2><table><tbody>${totalRows}</tbody></table>
+<h2 class="gap">By color</h2><table><tbody>${colorRows}
+<tr class="sum"><td>Total skeins</td><td class="r num">${slip.skeins}</td></tr></tbody></table>
 ${slip.batchIds.length ? `<p class="batches">Batches: ${esc(slip.batchIds.join(', '))}</p>` : ''}</div>
 <div class="sign"><h2>Notes</h2><div class="notes"></div>
 <div><span>Delivered by</span><span class="l"></span></div>
