@@ -10,6 +10,7 @@ import {
     plannedSkeins, yarnToOrder, daysAgo, planRestock, dyeCadence, projectedBatchYarn, salesMix,
     labTestCandidates, gradientTrayYarn, comboKey, isSpecialtyBase, withComboMinimum, type Unit, type StockBias,
 } from './demand';
+import { planDyeNeeds } from './dyeUsage';
 
 export const DEMAND_WINDOWS: { label: string; days: number | null }[] = [
     { label: '30 days', days: 30 },
@@ -161,13 +162,17 @@ export function demandSummary(input: DemandInput) {
         projected
     );
     const toBuy = yarnOrder.filter((r) => r.short > 0);
+    // Dye powder for the plan's batches (after planned sessions take theirs).
+    const dyeNeeds = planDyeNeeds(plan.batches, input.recipes, input.inventory || [], input.dyeSessions || []);
+    const dyeToBuy = dyeNeeds.order.filter((r) => r.toOrder > 0);
 
     return {
         today, win, targetWeeks, comboMin, ctx, lines, units, firstDate, lastDate, windowDays, inWindow,
-        planned, supply, suggestions, specialtyLow, plan, edits, yarnOrder, toBuy,
+        planned, supply, suggestions, specialtyLow, plan, edits, yarnOrder, toBuy, dyeNeeds, dyeToBuy,
         horizon: { months, pace, historyPace, horizonBatches, upcomingSessions, planBatches: planInHorizon, planBeyond, projectedBatches },
         labCandidates: labTestCandidates(input.colorSketches || [], input.dyeSessions || [], input.recipes),
         yarnOrderCost: toBuy.reduce((s, r) => s + r.cost, 0),
+        dyeOrderCost: dyeToBuy.reduce((s, r) => s + (r.price || 0), 0),
         getCost: costLookup(input.batches, ctx),
         /** Units sold per colorway in the current window (for Recipes badges). */
         colorwaySales: () => new Map(byColorway(inWindow).map((a) => [a.colorway!, a.units])),

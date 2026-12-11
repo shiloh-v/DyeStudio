@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
 import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
 import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
-import { planDyeNeeds, type DyeOrderRow, type PlanDyeCheck } from '../lib/dyeUsage';
+import { type DyeOrderRow, type PlanDyeCheck } from '../lib/dyeUsage';
 import { DEMAND_WINDOWS, demandPrefs, demandSummary, type PlanEdits } from '../lib/demandSummary';
 
 const STOCK_BIASES: StockBias[] = ['demand', 'balanced', 'stock'];
@@ -48,7 +48,7 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
     // ---------- Dye next → draft session ----------
 
     const plan = D.plan;
-    const dyeNeeds = useMemo(() => planDyeNeeds(plan.batches, recipes, inventory, dyeSessions || []), [plan, recipes, inventory, dyeSessions]);
+    const dyeNeeds = D.dyeNeeds;
     const dyeCheck = dyeNeeds.batches;
     const planPans = plan.batches.flat().filter((p) => p.type === 'pan' || p.type === 'colorLab');
     const planColorways = [...new Set(planPans.map((p) => p.colorway))];
