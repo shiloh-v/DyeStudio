@@ -54,7 +54,8 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     });
 
     // Photo types come from Settings → Recipe Photo Types.
-    const PHOTO_LABELS = photoLabelNames(settings);
+    // Types limited to another color type (e.g. speckled-only) are left out.
+    const PHOTO_LABELS = photoLabelNames(settings, formData.colorType);
     // Bases for per-base photos (e.g. Dry Skeins on each base), by your own names.
     const PHOTO_BASES = (settings?.yarnBases || []).map(b => b.myName).filter(Boolean).sort();
 
@@ -190,7 +191,10 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const addPhotoFiles = async (files: FileList | null) => {
         const dataUrls = await readImageFiles(files);
         if (dataUrls.length === 0) return;
-        setFormData(prev => appendPhotos(prev, dataUrls, i => PHOTO_LABELS[i] || 'Photo'));
+        setFormData(prev => {
+            const labels = photoLabelNames(settings, prev.colorType);
+            return appendPhotos(prev, dataUrls, i => labels[i] || 'Photo');
+        });
     };
 
     const handlePhotoUpload = (e) => {

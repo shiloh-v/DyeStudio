@@ -266,5 +266,5 @@ export interface Settings {
   shopifyMap?: Record<string, { kind?: 'colorway' | 'kit' | 'ignore'; recipeId?: number; kitId?: number; base?: string; hankSize?: number }>;
   shopifyInventory?: { importedAt: string; rows: { name: string; sku: string; available: number }[] } | null;
   // Recipe photo types, in dropdown order; see src/lib/photoLabels.ts.
-  photoLabels?: { name: string; remind?: 'dyeDay' | 'labeling' | null; perBase?: boolean }[];
+  photoLabels?: { name: string; remind?: 'dyeDay' | 'labeling' | null; perBase?: boolean; colorType?: string | null }[];
 }
