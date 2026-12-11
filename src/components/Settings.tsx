@@ -442,6 +442,10 @@ function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
     const setRemind = (idx: number, remind: string) =>
         save(labels.map((l, i) => (i === idx ? { ...l, remind: (remind || null) as PhotoRemind | null } : l)));
 
+    const colorTypes: string[] = settings.colorTypes || [];
+    const setColorType = (idx: number, colorType: string) =>
+        save(labels.map((l, i) => (i === idx ? { ...l, colorType: colorType || null } : l)));
+
     const setPerBase = (idx: number, perBase: boolean) =>
         save(labels.map((l, i) => (i === idx ? { ...l, perBase } : l)));
 
@@ -487,7 +491,8 @@ function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
                 photos at once they're labeled in this order. Click a name to rename it; photos
                 already using it are renamed too. Tick “One per base” for a type you take on each
                 yarn base (you'll pick the base on the photo), and its reminder only asks for
-                bases that don't have one yet.
+                bases that don't have one yet. Limit a type to one color type (e.g. speckled only)
+                and it's only offered and reminded on those recipes.
             </p>
             <div className="space-y-2 mb-4">
                 {labels.map((l, idx) => (
@@ -528,6 +533,17 @@ function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
                             className="text-sm px-2 py-1 border rounded bg-white focus:ring-2 focus:ring-teal-500"
                         >
                             {REMIND_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                        <select
+                            value={l.colorType || ''}
+                            onChange={(e) => setColorType(idx, e.target.value)}
+                            aria-label={`Recipes ${l.name} applies to`}
+                            className="text-sm px-2 py-1 border rounded bg-white capitalize focus:ring-2 focus:ring-teal-500"
+                        >
+                            <option value="">All recipes</option>
+                            {(l.colorType && !colorTypes.includes(l.colorType) ? [...colorTypes, l.colorType] : colorTypes).map(t => (
+                                <option key={t} value={t}>{t} only</option>
+                            ))}
                         </select>
                         <label className="flex items-center gap-1 text-sm text-gray-700 whitespace-nowrap"
                             title="Take one of these for each yarn base the color is dyed on">

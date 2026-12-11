@@ -1286,9 +1286,11 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                                     {/* Only recipes have labeled photos (Color Lab sketches have one) */}
                                     {currentPan.type !== 'colorLab' && currentPan.recipeId && currentRecipe && (
                                         <MissingPhotos missing={missingPhotos(
-                                            photosOf(currentRecipe), settings, 'dyeDay',
-                                            (currentPan.yarns || []).map(y => y.base).filter(Boolean),
-                                            b => canonicalYarnRef(b, _yarnCatalog),
+                                            photosOf(currentRecipe), settings, 'dyeDay', {
+                                                bases: (currentPan.yarns || []).map(y => y.base).filter(Boolean),
+                                                canonical: b => canonicalYarnRef(b, _yarnCatalog),
+                                                colorType: currentRecipe.colorType,
+                                            },
                                         )} />
                                     )}
 
