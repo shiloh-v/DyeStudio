@@ -11,7 +11,8 @@ import { aliasesAfterRename } from '../lib/recipeMatch';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
 import { RecipeHistory } from './RecipeHistory';
-import { photoLabelNames, isPerBase, coverPhotoIndex } from '../lib/photoLabels';
+import { photoLabelNames, isPerBase, isPerSize, coverPhotoIndex } from '../lib/photoLabels';
+import { sizeLabel } from '../lib/sizes';
 
 export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [], batches = [], kits = [], dyeSessions = [], gradients = [] }) {
     // Shopify sales per colorway (window set on Plan / Sales) for card badges + sorting.
@@ -58,6 +59,14 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const PHOTO_LABELS = photoLabelNames(settings, formData.colorType);
     // Bases for per-base photos (e.g. Dry Skeins on each base), by your own names.
     const PHOTO_BASES = (settings?.yarnBases || []).map(b => b.myName).filter(Boolean).sort();
+    // Skein sizes (grams) for per base + size photos: that base's sizes in Yarn
+    // Bases, plus your Size Mappings.
+    const photoSizes = (base?: string): number[] => {
+        const entry = (settings?.yarnBases || []).find(b => b.myName === base);
+        const fromBase = entry && (entry.weightUnit || 'g') === 'g' ? (entry.sizes || []).map(z => parseFloat(z.amount)) : [];
+        const mapped = (settings?.sizeMappings || []).map(m => parseFloat(m.grams));
+        return [...new Set([...fromBase, ...mapped].filter(g => g > 0))].sort((a, b) => b - a);
+    };
 
     // Get list of dyes from inventory
     const availableDyes = inventory
@@ -220,6 +229,13 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const updatePhotoBase = (photoId, base) => {
         const updatedPhotos = (formData.photos || []).map(p =>
             p.id === photoId ? { ...p, base: base || undefined } : p
+        );
+        setFormData({ ...formData, photos: updatedPhotos });
+    };
+
+    const updatePhotoSize = (photoId, size) => {
+        const updatedPhotos = (formData.photos || []).map(p =>
+            p.id === photoId ? { ...p, size: size ? parseFloat(size) : undefined } : p
         );
         setFormData({ ...formData, photos: updatedPhotos });
     };
@@ -657,6 +673,21 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
                                                         ))}
                                                     </select>
                                                 )}
+                                                {isPerSize(settings, photo.label) && (() => {
+                                                    const sizes = photoSizes(photo.base);
+                                                    const opts = photo.size && !sizes.includes(Number(photo.size)) ? [...sizes, Number(photo.size)] : sizes;
+                                                    return (
+                                                        <select
+                                                            value={photo.size ?? ''}
+                                                            onChange={(e) => updatePhotoSize(photo.id, e.target.value)}
+                                                            aria-label="Skein size in this photo"
+                                                            className={`w-full text-sm px-2 py-1 mt-1 border rounded focus:ring-1 focus:ring-teal-500 ${photo.size ? '' : 'border-amber-400 bg-amber-50'}`}
+                                                        >
+                                                            <option value="">Which size?</option>
+                                                            {opts.map(g => <option key={g} value={g}>{sizeLabel(g, settings)}</option>)}
+                                                        </select>
+                                                    );
+                                                })()}
                                                 <p className="text-xs text-gray-400 mt-1">#{index + 1} of {formData.photos.length}</p>
                                             </div>
                                             <div className="flex flex-col gap-1 flex-shrink-0">
@@ -854,7 +885,7 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                 </div>
                 {photos[currentIdx].label && photos[currentIdx].label !== 'Photo' && (
                     <p className="text-xs text-center text-gray-500 mt-0.5">
-                        {photos[currentIdx].label}{photos[currentIdx].base ? ` · ${photos[currentIdx].base}` : ''}
+                        {photos[currentIdx].label}{photos[currentIdx].base ? ` · ${photos[currentIdx].base}` : ''}{photos[currentIdx].size ? ` ${photos[currentIdx].size}g` : ''}
                     </p>
                 )}
             </div>

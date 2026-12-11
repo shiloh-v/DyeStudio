@@ -417,8 +417,17 @@ export function Settings({ settings, saveSettings, inventory, saveInventory, rec
 const REMIND_OPTIONS: { value: '' | PhotoRemind; label: string }[] = [
     { value: '', label: 'No reminder' },
     { value: 'dyeDay', label: 'Remind on dye day (Up Next)' },
-    { value: 'labeling', label: 'Remind when labeling (Pipeline)' },
+    { value: 'labeling', label: 'Remind when ready for labels (Pipeline)' },
+    { value: 'labeled', label: 'Remind once labeled (Pipeline)' },
 ];
+
+// How many of a type each color needs: one, one per yarn base, or one per base + skein size.
+const PER_OPTIONS = [
+    { value: 'color', label: 'One per color' },
+    { value: 'base', label: 'One per base' },
+    { value: 'baseSize', label: 'One per base + size' },
+];
+const perOf = (l: PhotoLabel) => (l.perBase ? (l.perSize ? 'baseSize' : 'base') : 'color');
 
 // Recipe photo types: the label dropdown on Recipes, in order, plus which ones
 // the app reminds you to take and when.
@@ -446,8 +455,8 @@ function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
     const setColorType = (idx: number, colorType: string) =>
         save(labels.map((l, i) => (i === idx ? { ...l, colorType: colorType || null } : l)));
 
-    const setPerBase = (idx: number, perBase: boolean) =>
-        save(labels.map((l, i) => (i === idx ? { ...l, perBase } : l)));
+    const setPer = (idx: number, per: string) =>
+        save(labels.map((l, i) => (i === idx ? { ...l, perBase: per !== 'color', perSize: per === 'baseSize' } : l)));
 
     const move = (idx: number, dir: number) => {
         const next = [...labels];
@@ -489,9 +498,9 @@ function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
             <p className="text-sm text-gray-500 mb-4">
                 The labels you can pick for a recipe photo, in order. When you drop in several
                 photos at once they're labeled in this order. Click a name to rename it; photos
-                already using it are renamed too. Tick “One per base” for a type you take on each
-                yarn base (you'll pick the base on the photo), and its reminder only asks for
-                bases that don't have one yet. Limit a type to one color type (e.g. speckled only)
+                already using it are renamed too. Set “One per base” for a type you take on each
+                yarn base, or “One per base + size” for each base and skein size (you'll pick
+                them on the photo); its reminder only asks for the ones that don't have a photo yet. Limit a type to one color type (e.g. speckled only)
                 and it's only offered and reminded on those recipes.
             </p>
             <div className="space-y-2 mb-4">
@@ -545,12 +554,14 @@ function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
                                 <option key={t} value={t}>{t} only</option>
                             ))}
                         </select>
-                        <label className="flex items-center gap-1 text-sm text-gray-700 whitespace-nowrap"
-                            title="Take one of these for each yarn base the color is dyed on">
-                            <input type="checkbox" checked={!!l.perBase} onChange={(e) => setPerBase(idx, e.target.checked)}
-                                className="rounded text-teal-600 focus:ring-teal-500" />
-                            One per base
-                        </label>
+                        <select
+                            value={perOf(l)}
+                            onChange={(e) => setPer(idx, e.target.value)}
+                            aria-label={`How many ${l.name} photos per color`}
+                            className="text-sm px-2 py-1 border rounded bg-white focus:ring-2 focus:ring-teal-500"
+                        >
+                            {PER_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
                         <button type="button" onClick={() => remove(idx)} aria-label={`Remove ${l.name}`}
                             className="text-red-600 hover:text-red-800 px-1">✕</button>
                     </div>

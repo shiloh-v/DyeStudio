@@ -7,10 +7,16 @@
 // such photo records its base, and the reminder only fires for a base that
 // has no photo yet. `colorType` limits a type to recipes of that color type
 // (e.g. Speckled Photo only on speckled recipes): it's only offered, and only
-// reminded, there.
+// reminded, there. `perSize` (with perBase) needs one photo per base + skein
+// size (e.g. a Labeled Skein shot of Luna DK 100g and Luna DK 20g); those
+// photos also record their size in grams.
 
-export type PhotoRemind = 'dyeDay' | 'labeling';
-export type PhotoLabel = { name: string; remind?: PhotoRemind | null; perBase?: boolean; colorType?: string | null };
+// dyeDay: Up Next. labeling: Pipeline, Ready for Labels. labeled: Pipeline, Labeled.
+export type PhotoRemind = 'dyeDay' | 'labeling' | 'labeled';
+export type PhotoLabel = {
+    name: string; remind?: PhotoRemind | null; colorType?: string | null;
+    perBase?: boolean; perSize?: boolean;
+};
 
 export const DEFAULT_PHOTO_LABELS: PhotoLabel[] = [
     { name: 'Pan Photo', remind: 'dyeDay' },
@@ -40,36 +46,48 @@ export const photoLabelNames = (settings: any, colorType?: string | null): strin
 export const isPerBase = (settings: any, label: string | undefined): boolean =>
     !!label && photoLabels(settings).some(l => l.name === label && l.perBase);
 
-type Photo = { label?: string; base?: string };
+/** Per base + size: the photo also records its skein size. */
+export const isPerSize = (settings: any, label: string | undefined): boolean =>
+    !!label && photoLabels(settings).some(l => l.name === label && l.perBase && l.perSize);
+
+type Photo = { label?: string; base?: string; size?: number | string };
+/** A yarn in a batch or pan: base name and skein size in grams. */
+export type PhotoYarn = { base?: string; hankSize?: number | string };
 
 /**
- * Photos still to take, as display strings ("Pan Photo", "Dry Skeins (Luna DK)").
- * `bases` are the yarn bases in this batch/pan; a per-base type is missing for
- * each base with no photo of that type on it. Bases are compared after
- * resolving old supplier names through `canonical`.
+ * Photos still to take, as display strings ("Pan Photo", "Dry Skeins (Luna DK)",
+ * "Labeled Skein (Luna DK 100g)"). `yarns` are the yarns in this batch/pan: a
+ * per-base type is missing for each base with no photo of that type on it, a
+ * per-size type for each base + size. Bases are compared after resolving old
+ * supplier names through `canonical`.
  */
 export function missingPhotos(
     photos: Photo[], settings: any, when: PhotoRemind,
-    { bases = [], canonical = b => b, colorType }: {
-        bases?: string[]; canonical?: (b: string) => string; colorType?: string | null;
+    { yarns = [], canonical = b => b, colorType }: {
+        yarns?: PhotoYarn[]; canonical?: (b: string) => string; colorType?: string | null;
     } = {},
 ): string[] {
-    const key = (b: any) => canonical(String(b || '')).trim().toLowerCase();
+    const baseKey = (b: any) => norm(canonical(String(b || '')));
+    const grams = (g: any) => { const n = parseFloat(String(g)); return isNaN(n) ? '' : String(n); };
     const out: string[] = [];
     for (const l of photoLabels(settings)) {
         if (l.remind !== when || !appliesTo(l, colorType)) continue;
         const ofType = photos.filter(p => p.label === l.name);
-        if (!l.perBase || bases.length === 0) {
+        const withBase = yarns.filter(y => baseKey(y.base));
+        if (!l.perBase || withBase.length === 0) {
             if (ofType.length === 0) out.push(l.name);
             continue;
         }
-        const have = new Set(ofType.map(p => key(p.base)).filter(Boolean));
+        const bySize = !!l.perSize;
+        const key = (base: any, size: any) => baseKey(base) + (bySize ? '|' + grams(size) : '');
+        const have = new Set(ofType.filter(p => baseKey(p.base)).map(p => key(p.base, p.size)));
         const seen = new Set<string>();
-        for (const b of bases) {
-            const k = key(b);
-            if (!k || seen.has(k)) continue;
+        for (const y of withBase) {
+            const k = key(y.base, y.hankSize);
+            if (seen.has(k)) continue;
             seen.add(k);
-            if (!have.has(k)) out.push(`${l.name} (${canonical(b)})`);
+            const g = grams(y.hankSize);
+            if (!have.has(k)) out.push(`${l.name} (${canonical(String(y.base))}${bySize && g ? ` ${g}g` : ''})`);
         }
     }
     return out;
