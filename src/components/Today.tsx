@@ -96,6 +96,15 @@ export function Today({ recipes, inventory, batches, sales, kits, settings, dyeS
             tab: 'plan',
         });
     }
+    if (D.dyeToBuy.length) {
+        actions.push({
+            icon: '🎨',
+            text: `Order dye${D.dyeOrderCost > 0 ? ` (≈ ${money0(D.dyeOrderCost)})` : ''}`,
+            sub: D.dyeToBuy.map((r) => `${r.name} × ${r.jars ? `${r.jars} (${Number(r.jarOz!.toFixed(2))} oz)` : `${r.toOrder} g`}`).join(' · '),
+            tab: 'plan',
+            urgent: D.dyeToBuy.some((r) => r.short > 0),
+        });
+    }
 
     const lowSupplies = inventory.filter(isLowStock);
     if (lowSupplies.length) actions.push({ icon: '⚠️', text: `${plural(lowSupplies.length, 'supply', 'supplies')} running low`, sub: lowSupplies.map((i) => i.name).join(', '), tab: 'inventory', urgent: true });
