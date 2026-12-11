@@ -11,6 +11,7 @@ import { aliasesAfterRename } from '../lib/recipeMatch';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
 import { RecipeHistory } from './RecipeHistory';
+import { photoLabelNames, isPerBase } from '../lib/photoLabels';
 
 export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [], batches = [], kits = [], dyeSessions = [], gradients = [] }) {
     // Shopify sales per colorway (window set on Plan / Sales) for card badges + sorting.
@@ -52,7 +53,10 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
         created: new Date().toISOString()
     });
 
-    const PHOTO_LABELS = ['Pan Photo', 'Dry Skeins', 'Final Product', 'Detail Shot', 'Skein Close-up', 'Work in Progress', 'Other'];
+    // Photo types come from Settings → Recipe Photo Types.
+    const PHOTO_LABELS = photoLabelNames(settings);
+    // Bases for per-base photos (e.g. Dry Skeins on each base), by your own names.
+    const PHOTO_BASES = (settings?.yarnBases || []).map(b => b.myName).filter(Boolean).sort();
 
     // Get list of dyes from inventory
     const availableDyes = inventory
@@ -205,6 +209,13 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const updatePhotoLabel = (photoId, newLabel) => {
         const updatedPhotos = (formData.photos || []).map(p => 
             p.id === photoId ? { ...p, label: newLabel } : p
+        );
+        setFormData({ ...formData, photos: updatedPhotos });
+    };
+
+    const updatePhotoBase = (photoId, base) => {
+        const updatedPhotos = (formData.photos || []).map(p =>
+            p.id === photoId ? { ...p, base: base || undefined } : p
         );
         setFormData({ ...formData, photos: updatedPhotos });
     };
@@ -624,10 +635,24 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
                                                     onChange={(e) => updatePhotoLabel(photo.id, e.target.value)}
                                                     className="w-full text-sm px-2 py-1 border rounded focus:ring-1 focus:ring-teal-500"
                                                 >
-                                                    {PHOTO_LABELS.map(label => (
+                                                    {/* Keep a label that was since renamed/removed in Settings selectable. */}
+                                                    {(PHOTO_LABELS.includes(photo.label) || !photo.label ? PHOTO_LABELS : [...PHOTO_LABELS, photo.label]).map(label => (
                                                         <option key={label} value={label}>{label}</option>
                                                     ))}
                                                 </select>
+                                                {isPerBase(settings, photo.label) && (
+                                                    <select
+                                                        value={photo.base || ''}
+                                                        onChange={(e) => updatePhotoBase(photo.id, e.target.value)}
+                                                        aria-label="Yarn base in this photo"
+                                                        className={`w-full text-sm px-2 py-1 mt-1 border rounded focus:ring-1 focus:ring-teal-500 ${photo.base ? '' : 'border-amber-400 bg-amber-50'}`}
+                                                    >
+                                                        <option value="">Which base?</option>
+                                                        {(photo.base && !PHOTO_BASES.includes(photo.base) ? [...PHOTO_BASES, photo.base] : PHOTO_BASES).map(b => (
+                                                            <option key={b} value={b}>{b}</option>
+                                                        ))}
+                                                    </select>
+                                                )}
                                                 <p className="text-xs text-gray-400 mt-1">#{index + 1} of {formData.photos.length}</p>
                                             </div>
                                             <div className="flex flex-col gap-1 flex-shrink-0">

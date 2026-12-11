@@ -27,7 +27,7 @@ export interface Recipe {
   colorSolutions?: { name?: string; dyes?: DyeAmount[]; targetMl?: Num }[];
   instructions?: string;
   photo?: string;
-  photos?: { id: ID; data: string; label?: string }[];
+  photos?: { id: ID; data: string; label?: string; base?: string }[]; // base: yarn base shown, for per-base photo types
   notes?: string;
   created?: string;
   aliases?: string[];   // old names (recorded on rename) — still matched in Shopify sales, stock, kits
@@ -265,4 +265,6 @@ export interface Settings {
   // last uploaded Shopify stock-level snapshot. See src/lib/demand.ts.
   shopifyMap?: Record<string, { kind?: 'colorway' | 'kit' | 'ignore'; recipeId?: number; kitId?: number; base?: string; hankSize?: number }>;
   shopifyInventory?: { importedAt: string; rows: { name: string; sku: string; available: number }[] } | null;
+  // Recipe photo types, in dropdown order; see src/lib/photoLabels.ts.
+  photoLabels?: { name: string; remind?: 'dyeDay' | 'labeling' | null; perBase?: boolean }[];
 }

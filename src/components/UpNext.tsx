@@ -3,14 +3,15 @@ import { liveRecipe, currentColorName } from '../lib/recipeMatch';
 import { DateUtils, byPlannedDate } from '../lib/dates';
 import { confirmDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
-import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand } from '../lib/yarnMatch';
+import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand, canonicalYarnRef } from '../lib/yarnMatch';
 import { findDyeItem } from '../lib/dyeMatch';
 import { findLabelItem, findChemicalByRole } from '../lib/roleMatch';
 import { panAcidUsage, panCitricGrams, panUsesVinegar, chemSettings } from '../lib/chemicals';
 import { panDisposablesCost, panDisposableCounts, panSkeinCount, findDisposableItem, DISPOSABLE_ROLES } from '../lib/disposables';
 import { scaleIngredients, ScaledAmounts, needsSpeckleSplit } from '../lib/dyeScale';
 import { dyeGramsForPan } from '../lib/dyeUsage';
-import { PanPhotos, photosOf, MissingPhotos, PAN_PHOTO_LABELS } from './PanPhotos';
+import { PanPhotos, photosOf, MissingPhotos } from './PanPhotos';
+import { missingPhotos } from '../lib/photoLabels';
 import { panMainPhoto, panSource } from '../lib/panPhotos';
 import { sessionHasBatches, isSessionFinished } from '../lib/batches';
 
@@ -1284,7 +1285,11 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                                     />
                                     {/* Only recipes have labeled photos (Color Lab sketches have one) */}
                                     {currentPan.type !== 'colorLab' && currentPan.recipeId && currentRecipe && (
-                                        <MissingPhotos photos={photosOf(currentRecipe)} required={PAN_PHOTO_LABELS} />
+                                        <MissingPhotos missing={missingPhotos(
+                                            photosOf(currentRecipe), settings, 'dyeDay',
+                                            (currentPan.yarns || []).map(y => y.base).filter(Boolean),
+                                            b => canonicalYarnRef(b, _yarnCatalog),
+                                        )} />
                                     )}
 
                                     {panNav()}

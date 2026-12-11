@@ -5,10 +5,11 @@ import { useFormGuard } from '../lib/useFormGuard';
 import { isStocked } from '../lib/batches';
 import { confirmDialog, promptDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
-import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand } from '../lib/yarnMatch';
+import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand, canonicalYarnRef } from '../lib/yarnMatch';
 import { findLabelItem } from '../lib/roleMatch';
 import { scaleIngredients, ScaledAmounts } from '../lib/dyeScale';
-import { MissingPhotos, photosOf, SKEIN_PHOTO_LABELS } from './PanPhotos';
+import { MissingPhotos, photosOf } from './PanPhotos';
+import { missingPhotos } from '../lib/photoLabels';
 import { openPackingSlip } from '../lib/packingSlip';
 
 export function Pipeline({ batches, saveBatches, recipes, inventory, saveInventory, settings }) {
@@ -410,7 +411,10 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
             {/* Skeins are dry now — time for the skein photos */}
             {status === 'ready' && batch.recipeId && (() => {
                 const recipe = recipes.find(r => r.id === parseInt(batch.recipeId));
-                return recipe ? <MissingPhotos photos={photosOf(recipe)} required={SKEIN_PHOTO_LABELS} compact /> : null;
+                if (!recipe) return null;
+                const bases = (batch.yarnDetails || []).map(y => y.base).filter(Boolean);
+                const missing = missingPhotos(photosOf(recipe), settings, 'labeling', bases, b => canonicalYarnRef(b, _yarnCatalog));
+                return <MissingPhotos missing={missing} compact />;
             })()}
 
             {batch.notes && (
