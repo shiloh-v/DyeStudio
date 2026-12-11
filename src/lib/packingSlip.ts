@@ -5,7 +5,7 @@
 // Shopify line by line. Opens as its own page so the browser's Print works.
 
 import type { Batch } from '../types';
-import { currentColorName } from './recipeMatch';
+import { batchColorName } from './batches';
 import { canonicalYarnRef } from './yarnMatch';
 import { sizeName } from './sizes';
 import { DateUtils } from './dates';
@@ -57,7 +57,7 @@ export function buildPackingSlip(batches: Batch[], recipes: any[], settings: any
     const batchIds: string[] = [];
 
     for (const b of batches) {
-        const colorway = currentColorName(b, recipes) || b.colorway || 'Unnamed colorway';
+        const colorway = batchColorName(b, recipes) || b.colorway || 'Unnamed colorway';
         const id = String(b.batchId || '').trim();
         if (id) batchIds.push(id);
         const yarns = (b.yarnDetails || []).filter((y) => int(y.quantity) > 0);

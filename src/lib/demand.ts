@@ -12,13 +12,15 @@
 
 import type { Batch, Kit, Recipe, Settings, YarnBase } from '../types';
 import { canonicalYarnRef, matchesYarnBase } from './yarnMatch';
-import { isStocked, isSessionFinished } from './batches';
+import { isStocked, isSessionFinished, isStudioImprov, isStudioImprovName, STUDIO_IMPROV } from './batches';
 import { isCountable, isOwnBrand, lineRevenue, type SaleLine, type InventorySnapshot } from './shopify';
 import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
 
 export interface ShopifyMapping {
-    kind?: 'colorway' | 'kit' | 'ignore';
+    // 'improv' = sold as the Studio Improv color (for listings whose name
+    // doesn't say "Studio Improv"; ones that do are matched automatically).
+    kind?: 'colorway' | 'kit' | 'ignore' | 'improv';
     recipeId?: number;
     kitId?: number;
     base?: string;
@@ -124,11 +126,19 @@ function autoBase(text: string, catalog: YarnBase[]): YarnBase | undefined {
 export function resolveName(name: string, ctx: DemandContext): Resolved {
     const key = normText(name);
     const m = ctx.map[key] || {};
-    if (m.kind === 'ignore') return { kind: 'ignore', manual: true };
+
+    // Studio Improv is tracked as its own color (no recipe): skeins flagged
+    // improv in the Pipeline are stocked under it, so its sales count against
+    // them. A "Studio Improv" listing matches even if it was mapped to Ignore
+    // before improv became a color; mapping it to a colorway or kit still wins.
+    const improv = m.kind === 'improv' || (isStudioImprovName(name) && m.kind !== 'colorway' && m.kind !== 'kit');
+    if (!improv && m.kind === 'ignore') return { kind: 'ignore', manual: true };
 
     let out: Resolved = { kind: 'unknown' };
 
-    if (m.kind === 'kit' && m.kitId != null) {
+    if (improv) {
+        out = { kind: 'colorway', colorway: STUDIO_IMPROV, ...(m.kind === 'improv' ? { manual: true } : {}) };
+    } else if (m.kind === 'kit' && m.kitId != null) {
         const kit = ctx.kits.find((k) => Number(k.id) === Number(m.kitId));
         if (kit) out = { kind: 'kit', kitId: kit.id, kitName: kit.name, manual: true };
     } else if (m.kind === 'colorway' && m.recipeId != null) {
@@ -313,6 +323,7 @@ export function monthlyUnits(units: Unit[], months: string[], colorway?: string)
 // ---------- Supply (on hand + in progress) ----------
 
 function batchColorway(b: Batch, recipes: Recipe[]): string {
+    if (isStudioImprov(b)) return STUDIO_IMPROV;
     const r = b.recipeId != null ? recipes.find((x) => String(x.id) === String(b.recipeId)) : undefined;
     return r?.name || b.recipeName || b.colorway || '';
 }

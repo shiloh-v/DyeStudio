@@ -535,6 +535,7 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                         <option value="">Type: Auto</option>
                                         <option value="colorway">Colorway</option>
                                         <option value="kit">Kit / bundle</option>
+                                        <option value="improv">Studio Improv</option>
                                         <option value="ignore">Ignore (not yarn)</option>
                                     </select>
                                     {kind === 'colorway' && (

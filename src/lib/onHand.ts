@@ -8,8 +8,10 @@ import { byBase, byCombo, comboKey, daysAgo, normText, resolveName, windowUnits,
 import { isCountable, isOwnBrand, lineRevenue, type InventorySnapshot } from './shopify';
 
 // Studio one-offs: one-of-a-kind skeins sold under a single listing per base.
-// They're real stock with real value, but never part of dye planning.
-const ONE_OFF = /\bstudio\s+(improv|seconds?|misfits?)\b/i;
+// They're real stock with real value, but never part of dye planning. Studio
+// Improv isn't one of them any more: it's tracked as a color (batches flagged
+// improv in the Pipeline), so it gets a normal row.
+const ONE_OFF = /\bstudio\s+(seconds?|misfits?)\b/i;
 export const isOneOff = (name: string) => ONE_OFF.test(name || '');
 
 export interface OneOffRow { name: string; onHand: number; price: number; value: number }
@@ -81,7 +83,7 @@ export function onHandSummary(D: DemandSummary, snapshot?: InventorySnapshot | n
     }).filter((r) => r.colorway && (r.onHand > 0 || r.coming > 0 || r.soldOut));
 
     // Stock-upload listings that couldn't be matched to a colorway, so they're
-    // missing from the counts (Studio Improv-style "ignore" items and kits are
+    // missing from the counts ("ignore" items and kits are
     // left out on purpose and aren't listed here).
     const unmatched: { name: string; available: number }[] = [];
     // One-offs are priced at what that same listing sold for over the past year.

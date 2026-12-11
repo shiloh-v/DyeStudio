@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { currentColorName } from '../lib/recipeMatch';
 import { DateUtils } from '../lib/dates';
 import { useFormGuard } from '../lib/useFormGuard';
-import { isStocked } from '../lib/batches';
+import { isStocked, isStudioImprov, batchColorName, splitStudioImprov, STUDIO_IMPROV } from '../lib/batches';
 import { confirmDialog, promptDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
 import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand } from '../lib/yarnMatch';
@@ -109,7 +109,7 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
         const pending = batchesToStock.filter(hasUnusedNotes);
         if (pending.length === 0) return true;
         const list = pending
-            .map(b => `• ${currentColorName(b, recipes)}${b.batchId ? ` (${b.batchId})` : ''}:\n   ${b.batchNotes.trim()}`)
+            .map(b => `• ${batchColorName(b, recipes)}${b.batchId ? ` (${b.batchId})` : ''}:\n   ${b.batchNotes.trim()}`)
             .join('\n\n');
         return confirmDialog({
             title: 'Use the batch notes first',
@@ -124,6 +124,38 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
     const markNotesUsed = (id) => {
         const at = new Date().toISOString();
         saveBatches(batches.map(b => b.id === id ? { ...b, notesUsedAt: at } : b));
+    };
+
+    // Studio Improv: skeins that didn't turn out (or were played with) are sold
+    // under the Studio Improv listings. Pick how many of each yarn go; all of
+    // them flags the batch, some of them splits those skeins into their own
+    // batch so the rest still count as the recipe's color.
+    const [improvFor, setImprovFor] = useState<any>(null);
+    const [improvQty, setImprovQty] = useState<string[]>([]);
+    const improvLines = (b) => (b?.yarnDetails?.length
+        ? b.yarnDetails.map(y => ({ label: `${y.base} ${y.hankSize}g`, max: parseInt(y.quantity) || 0 }))
+        : [{ label: 'Skeins', max: parseInt(b?.skeins) || 0 }]);
+    const openImprov = (b) => {
+        setImprovFor(b);
+        setImprovQty(improvLines(b).map(l => String(l.max)));
+    };
+    const saveImprov = async () => {
+        const b = improvFor;
+        const lines = improvLines(b);
+        const qty = lines.map((l, i) => Math.max(0, Math.min(l.max, parseInt(improvQty[i]) || 0)));
+        const result = splitStudioImprov(b, qty, Date.now(), batches.map(x => String(x.batchId || '')).filter(Boolean));
+        if (!result) { toast('Pick at least one skein', 'error'); return; }
+        const next = batches.flatMap(x => x.id === b.id ? result : [x]);
+        if (!(await saveBatches(next))) return;
+        setImprovFor(null);
+        const moved = qty.reduce((s, n) => s + n, 0);
+        toast(result.length === 1
+            ? `${currentColorName(b, recipes)} is now ${STUDIO_IMPROV}`
+            : `${moved} skein${moved === 1 ? '' : 's'} split off as ${STUDIO_IMPROV}${result[1].batchId ? ` (${result[1].batchId})` : ''}`, 'success');
+    };
+    const unmarkImprov = async (b) => {
+        if (!(await confirmDialog({ message: `Sell these skeins as ${currentColorName(b, recipes)} again instead of ${STUDIO_IMPROV}?`, confirmText: 'Not improv' }))) return;
+        saveBatches(batches.map(x => x.id === b.id ? { ...x, studioImprov: false } : x));
     };
 
     const updateStatus = async (id, newStatus, oldStatus) => {
@@ -146,8 +178,8 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
             }
             
             const promptMessage = suggestedPrice > 0
-                ? `Enter expected list price for "${currentColorName(batch, recipes)}" (${batch.skeins} skeins):\n\nSuggested price: $${suggestedPrice.toFixed(2)} (based on typical prices)`
-                : `Enter expected list price for "${currentColorName(batch, recipes)}" (${batch.skeins} skeins):`;
+                ? `Enter expected list price for "${batchColorName(batch, recipes)}" (${batch.skeins} skeins):\n\nSuggested price: $${suggestedPrice.toFixed(2)} (based on typical prices)`
+                : `Enter expected list price for "${batchColorName(batch, recipes)}" (${batch.skeins} skeins):`;
 
             const salePrice = await promptDialog({ title: 'List price', message: promptMessage, defaultValue: suggestedPrice > 0 ? suggestedPrice.toFixed(2) : '', inputType: 'number', confirmText: 'Stock it' });
             if (salePrice === null) return; // User cancelled
@@ -350,7 +382,7 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
     const stocked = batchesIn('stocked');
     const archiveQ = archiveQuery.trim().toLowerCase();
     const archiveShown = archiveQ
-        ? stocked.filter(b => `${currentColorName(b, recipes)} ${b.batchId || ''}`.toLowerCase().includes(archiveQ))
+        ? stocked.filter(b => `${batchColorName(b, recipes)} ${currentColorName(b, recipes)} ${b.batchId || ''}`.toLowerCase().includes(archiveQ))
         : stocked;
 
     const renderBatchCard = (batch, status) => {
@@ -380,11 +412,18 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                     checked={picked.has(batch.id)}
                     onChange={() => togglePicked(batch.id)}
                     className="mt-1 h-5 w-5 flex-shrink-0 accent-teal-600 cursor-pointer"
-                    aria-label={`Add ${currentColorName(batch, recipes)} to the packing slip`}
+                    aria-label={`Add ${batchColorName(batch, recipes)} to the packing slip`}
                 />
             )}
             <div className="flex-1">
-                <div className="font-medium text-sm mb-1">{currentColorName(batch, recipes)}</div>
+                {isStudioImprov(batch) ? (
+                    <div className="mb-1">
+                        <span className="font-medium text-sm">🎲 {STUDIO_IMPROV}</span>
+                        <div className="text-xs text-gray-500">dyed as {currentColorName(batch, recipes)}</div>
+                    </div>
+                ) : (
+                    <div className="font-medium text-sm mb-1">{currentColorName(batch, recipes)}</div>
+                )}
                 {batch.batchId && (
                     <div className="text-xs text-gray-500 mb-1">ID: {batch.batchId}</div>
                 )}
@@ -514,6 +553,29 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                 </details>
             )}
 
+            {/* Studio Improv: decided at labeling, so offered once the skeins are dry. */}
+            {['ready', 'labeled', 'stocked'].includes(status) && (
+                <div className="mb-1">
+                    {isStudioImprov(batch) ? (
+                        <button
+                            onClick={() => unmarkImprov(batch)}
+                            className="text-xs px-2 py-1 bg-white border border-gray-300 rounded hover:bg-gray-50 text-gray-600"
+                            title={`Sell these skeins as ${currentColorName(batch, recipes)} again`}
+                        >
+                            ↩ Not Studio Improv
+                        </button>
+                    ) : (
+                        <button
+                            onClick={() => openImprov(batch)}
+                            className="text-xs px-2 py-1 bg-fuchsia-50 border border-fuchsia-200 rounded hover:bg-fuchsia-100 text-fuchsia-800"
+                            title="Some or all of these skeins didn't turn out as planned — sell them as Studio Improv"
+                        >
+                            🎲 Studio Improv
+                        </button>
+                    )}
+                </div>
+            )}
+
             <div className="flex gap-1 mt-2">
                 {statuses.map(s => {
                     if (s === status) return null;
@@ -582,6 +644,40 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                     <button onClick={stopPicking} className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-50 font-medium">
                         Done
                     </button>
+                </div>
+            )}
+
+            {improvFor && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" onClick={() => setImprovFor(null)}>
+                    <div className="bg-white rounded-lg card-shadow p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
+                        <h3 className="text-lg font-semibold mb-1">🎲 Studio Improv</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            How many skeins of <strong>{currentColorName(improvFor, recipes)}</strong>{improvFor.batchId ? ` (${improvFor.batchId})` : ''} are
+                            you selling as {STUDIO_IMPROV}? They'll count as the {STUDIO_IMPROV} color in sales and stock; the rest stay {currentColorName(improvFor, recipes)}.
+                        </p>
+                        <div className="space-y-2 mb-4">
+                            {improvLines(improvFor).map((l, i) => (
+                                <label key={i} className="flex items-center justify-between gap-3 text-sm">
+                                    <span className="text-gray-700">{l.label}</span>
+                                    <span className="flex items-center gap-2">
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            max={l.max}
+                                            value={improvQty[i] ?? ''}
+                                            onChange={(e) => setImprovQty(q => q.map((v, j) => j === i ? e.target.value : v))}
+                                            className="w-20 px-2 py-1 border rounded focus:ring-2 focus:ring-teal-500 text-right"
+                                        />
+                                        <span className="text-gray-500 w-12">of {l.max}</span>
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <button onClick={() => setImprovFor(null)} className="px-4 py-2 rounded-lg text-gray-700 hover:bg-gray-100">Cancel</button>
+                            <button onClick={saveImprov} className="bg-fuchsia-700 text-white px-4 py-2 rounded-lg hover:bg-fuchsia-800 font-medium">Mark as Studio Improv</button>
+                        </div>
+                    </div>
                 </div>
             )}
 

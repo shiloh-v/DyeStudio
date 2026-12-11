@@ -11,6 +11,7 @@ import {
     labTestCandidates, gradientTrayYarn, comboKey, isSpecialtyBase, withComboMinimum, type Unit, type StockBias,
 } from './demand';
 import { planDyeNeeds } from './dyeUsage';
+import { STUDIO_IMPROV } from './batches';
 
 export const DEMAND_WINDOWS: { label: string; days: number | null }[] = [
     { label: '30 days', days: 30 },
@@ -97,8 +98,9 @@ export function demandSummary(input: DemandInput) {
         const k = comboKey(u.colorway, u.base, u.hankSize);
         if (!lastSale.has(k) || u.date > lastSale.get(k)!) lastSale.set(k, u.date);
     }
-    // Retired colors keep their sales history but are never suggested.
-    const retired = new Set((input.recipes || []).filter((r: any) => r?.retired).map((r: any) => r.name));
+    // Retired colors keep their sales history but are never suggested; nor is
+    // Studio Improv (it's a color for sales and stock, but never dyed on purpose).
+    const retired = new Set([STUDIO_IMPROV, ...(input.recipes || []).filter((r: any) => r?.retired).map((r: any) => r.name)]);
     const allSuggestions = withComboMinimum(
         dyeNext(byCombo(inWindow), windowDays, supply, targetWeeks, byCombo(windowUnits(units, today, 365)), lastSale)
             .filter((s) => !retired.has(s.colorway!)),
