@@ -124,3 +124,84 @@ export function sessionDyeNeeds(session: any, recipes: any[], inventory: any[], 
             lowAfter: onHand != null && !short && available - grams < DYE_LOW_STOCK_GRAMS };
     }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
+
+export interface PlanDyeCheck {
+    short: { name: string; grams: number }[];  // powder missing for this batch, in grams
+    untracked: string[];                        // dyes the batch uses that aren't in Inventory
+    unknown: string[];                          // colorways with no recipe, so their dye can't be counted
+}
+
+export interface DyeOrderRow {
+    name: string;
+    supplier: string;
+    needed: number;     // grams the plan's batches use
+    available: number;  // grams on hand after unfinished sessions take theirs (can be negative)
+    short: number;      // grams the plan can't cover
+    toOrder: number;    // whole grams to buy: the shortfall + back up to the low-stock line
+}
+
+/**
+ * Dye powder for planned (not yet created) batches, in plan order: every
+ * unfinished session takes its dye first, then batch 1, batch 2, …
+ * `batches` says what each batch is short of; `order` totals what to buy.
+ */
+export function planDyeNeeds(batches: any[][], recipes: any[], inventory: any[], sessions: any[] = []): { batches: PlanDyeCheck[]; order: DyeOrderRow[] } {
+    const itemFor = new Map<string, any>();
+    const lookup = (nameLc: string) => {
+        if (!itemFor.has(nameLc)) itemFor.set(nameLc, findDyeItem(inventory, nameLc) || null);
+        return itemFor.get(nameLc);
+    };
+    // Per inventory dye: grams free after unfinished sessions, and the plan's running use.
+    const stock = new Map<string, { item: any; start: number; left: number; needed: number }>();
+    const stockOf = (item: any) => {
+        const k = itemKey(item, '');
+        if (!stock.has(k)) { const g = toGrams(item.quantity, item.unit || 'g'); stock.set(k, { item, start: g, left: g, needed: 0 }); }
+        return stock.get(k)!;
+    };
+    sessions.filter((s) => !s.archived).forEach((s) => (s.pans || []).forEach((pan: any) =>
+        Object.entries(dyeGramsForPan(pan, liveRecipe(pan, recipes))).forEach(([nameLc, g]) => {
+            const item = lookup(nameLc);
+            if (!item) return;
+            const e = stockOf(item);
+            e.start -= g; e.left -= g;
+        })));
+
+    const checks = batches.map((batch) => {
+        const need = new Map<string, { item: any; name: string; grams: number }>();
+        const untracked = new Set<string>();
+        const unknown = new Set<string>();
+        batch.forEach((pan: any) => {
+            const amounts = dyeAmountsForPan(pan, liveRecipe(pan, recipes));
+            if ((pan.type === 'pan' || pan.type === 'colorLab') && amounts.size === 0) { unknown.add(pan.colorway); return; }
+            amounts.forEach((a, nameLc) => {
+                const item = lookup(nameLc);
+                if (!item) { untracked.add(a.name); return; }
+                const k = itemKey(item, nameLc);
+                const e = need.get(k) || { item, name: item.name || a.name, grams: 0 };
+                e.grams += a.ml / 100 + a.dryG;
+                need.set(k, e);
+            });
+        });
+        const short: { name: string; grams: number }[] = [];
+        need.forEach(({ item, name, grams }) => {
+            const e = stockOf(item);
+            const have = Math.max(0, e.left);
+            if (grams > have + 1e-6) short.push({ name, grams: Number((grams - have).toFixed(2)) });
+            e.left -= grams; e.needed += grams;
+        });
+        short.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        return { short, untracked: [...untracked].sort(), unknown: [...unknown] };
+    });
+
+    const order: DyeOrderRow[] = [...stock.values()].filter((e) => e.needed > 0).map((e) => {
+        const short = Math.max(0, e.needed - Math.max(0, e.start));
+        const toOrder = Math.max(0, Math.ceil(DYE_LOW_STOCK_GRAMS - e.left - 1e-6));
+        return { name: e.item.name, supplier: e.item.supplier || '', needed: Number(e.needed.toFixed(2)),
+            available: Number(e.start.toFixed(2)), short: Number(short.toFixed(2)), toOrder };
+    }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    return { batches: checks, order };
+}
+
+/** What each planned batch is short of (see planDyeNeeds). */
+export const planDyeShort = (batches: any[][], recipes: any[], inventory: any[], sessions: any[] = []) =>
+    planDyeNeeds(batches, recipes, inventory, sessions).batches;
