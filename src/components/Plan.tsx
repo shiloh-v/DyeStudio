@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
-import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, isSpecialtyBase, MICRO_GRAMS, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
+import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, MAX_TEXTURED_PANS_PER_BATCH, isTexturedColor, comboLabel, isSpecialtyBase, MICRO_GRAMS, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
 import { promptDialog } from '../lib/dialog';
 import { addOnOrder, arrivalLabel, coverWithOrders, onOrderQty } from '../lib/onOrder';
 import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
@@ -709,6 +709,9 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                         });
                         const tray = batch.find((p) => p.type === 'gradientTray');
                         const racks = Math.ceil(groups.reduce((t, g) => t + g.length, 0) / 2) + (tray ? 1 : 0);
+                        // Limits per batch: Color Lab tests, and variegated/speckled pans (lab pairs included).
+                        const labCount = groups.filter((g) => g[0].type === 'colorLab').length;
+                        const texturedPans = groups.flat().filter((p) => isTexturedColor(p.type === 'colorLab' ? p.colorSketch : p.recipe)).length;
                         const combos = [...new Set(groups.flat().flatMap((p) => (p.yarns || []).map((y: any) => `${y.base} ${y.hankSize}g`)))];
                         return (
                             <div key={bi} className="border border-gray-200 rounded-lg">
@@ -746,8 +749,10 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                                             </>);
                                         })()}
                                     </span>
-                                    <span className="flex items-center gap-3">
+                                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                                         <span className="text-gray-500">{racks} of 9 racks</span>
+                                        <span className="text-xs text-gray-500 whitespace-nowrap" title={`At most ${LAB_TESTS_PER_BATCH} Color Lab tests per batch`}>🎨 {labCount}/{LAB_TESTS_PER_BATCH} labs</span>
+                                        <span className={`text-xs whitespace-nowrap ${texturedPans >= MAX_TEXTURED_PANS_PER_BATCH ? 'text-amber-700 font-medium' : 'text-gray-500'}`} title={`At most ${MAX_TEXTURED_PANS_PER_BATCH} variegated/speckled pans per batch, Color Lab pairs included; the rest are tonal`}>✨ {texturedPans}/{MAX_TEXTURED_PANS_PER_BATCH} textured pans</span>
                                         <button disabled={saving} onClick={() => onCreate(bi)}
                                             className="text-teal-700 border border-teal-200 bg-white px-2 py-0.5 rounded hover:bg-teal-50 font-medium disabled:opacity-40"
                                             title="Add just this batch to Dye Sessions as an undated draft">
