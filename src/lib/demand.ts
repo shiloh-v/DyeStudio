@@ -909,7 +909,14 @@ export interface AssignOptions {
     bounds?: (colorway: string, combo: string) => { min: number; max: number }; // skeins this color may dye of a combo (dyeBounds)
     shelf?: Map<string, number>;              // spare undyed skeins per combo (base||size)
     shelfWeight?: number;                     // STOCK_BIAS_WEIGHT: how much yarn on hand sways the combo choice
+    fillable?: (combos: string[]) => number;  // colors that could top up a free rack on these combos (full pair within their restock range)
 }
+/**
+ * What one rack the combos can fill (with a top-up pair) is worth when
+ * choosing a batch's combos, next to an urgent color that joins (≈1): a combo
+ * set the shop's stock leaves no room in would leave racks empty.
+ */
+export const FILLABLE_RACK_WEIGHT = 0.25;
 
 /**
  * Decide which colorways go in which batch, at most MAX_COMBOS_PER_BATCH
@@ -1059,7 +1066,13 @@ export function assignBatches(
             // A color that only fits by going over its restock range costs a
             // little, so combos that fit it within the range win a tie.
             const overOnly = anyCombo || !must || !got.includes(must) ? 0 : Number(!fits(must, combos, true));
+            // Racks left after these colors that top-up pairs could still
+            // fill on these combos (e.g. Nova Fingering 20g + 100g can't take
+            // a color with 5 fulls in stock: its pair needs 6+ fulls).
+            const left = Math.max(0, room - got.length);
+            const fillUp = left && o.fillable ? Math.min(left, o.fillable(combos)) : 0;
             const score = (ok ? 1e6 : 0) + got.reduce((t, c) => t + coverage(c, combos), 0) - 0.6 * overOnly
+                + FILLABLE_RACK_WEIGHT * fillUp
                 + shelfBonus(add, got)
                 + add.reduce((t, k) => t + prior(k), 0) * 1e-4 - add.length * 1e-6;
             if (!best || score > best.score + 1e-9) best = { combos, got, score };
@@ -1664,6 +1677,23 @@ export function planRestock(input: RestockPlanInput) {
         return pairCache.get(key)!;
     };
     const priorShare = new Map((restockOpts.globalMix || []).map((m) => [comboOf(m.base, m.hankSize), m.share]));
+    // How many colors could top up a free rack on a combo set: a full pair
+    // (2 × their pan size) within their restock range, given the dyed stock
+    // they already have (no over-range skeins).
+    const fillableCache = new Map<string, number>();
+    const fillable = (combos: string[]) => {
+        const key = [...combos].sort().join('|');
+        if (!fillableCache.has(key)) {
+            fillableCache.set(key, rackFillNames.filter((c) => {
+                const opts = combos.map((k) => {
+                    const [b, h] = k.split('||');
+                    return { key: k, base: b, hankSize: Number(h), share: 1, need: 0, ...boundsFor(c, k) };
+                });
+                return !!solvePairCounts(opts, 2, panGramsFor(findRecipeByName(recipes, c)));
+            }).length);
+        }
+        return fillableCache.get(key)!;
+    };
     const { slots, noCombo, blocked } = assignBatches(
         candidates(base),
         candidates(fillerNames.map(asEmpty)),
@@ -1674,6 +1704,7 @@ export function planRestock(input: RestockPlanInput) {
         {
             allCombos, feasible, canPair, bounds: boundsFor, prior: (k) => priorShare.get(k) || 0,
             shelf: shelfAtStart, shelfWeight: stockWeight,
+            fillable: input.fill ? fillable : undefined,
             texturedLabs: new Set([...labByName.entries()].filter(([, k]) => isTexturedColor(k)).map(([n]) => n)),
         }
     );

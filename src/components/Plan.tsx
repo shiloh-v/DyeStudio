@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
-import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
+import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, isSpecialtyBase, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
 import { promptDialog } from '../lib/dialog';
 import { addOnOrder, arrivalLabel, coverWithOrders, onOrderQty } from '../lib/onOrder';
 import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
@@ -19,7 +19,7 @@ const STOCK_BIAS_HELP: Record<StockBias, string> = {
 const money = (n: number) => `$${(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** What to dye next and what yarn to order, from Shopify demand. */
-export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSessions, saveDyeSessions, saveInventory, gradients = [], colorSketches = [], setActiveTab }) {
+export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSessions, saveDyeSessions, saveInventory, saveSettings = undefined, gradients = [], colorSketches = [], setActiveTab }) {
     const today = DateUtils.getTodayEST();
     // Sales window + weeks of stock (shared with the Sales tab via prefs).
     const [windowIdx, setWindowIdx] = useState<number>(() => demandPrefs.windowIdx());
@@ -83,6 +83,15 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
         const ok = await saveInventory((inventory || []).map((i: any) => (add.has(String(i.id)) ? addOnOrder(i, add.get(String(i.id))!, date || undefined) : i)));
         if (ok === false) { toast('Could not save. Nothing was marked ordered.', 'error'); return; }
         toast(`Marked ${what} ordered`, 'success');
+    };
+    // Bases the plan uses (Yarn Bases' "Specialty base" flag, the same switch).
+    const yarnBases: any[] = (settings?.yarnBases || []).filter((b: any) => b?.myName);
+    const planBases = yarnBases.map((b: any) => ({ name: String(b.myName), on: !isSpecialtyBase(b.myName, yarnBases) }));
+    const toggleBase = async (name: string) => {
+        if (!saveSettings) return;
+        const turningOff = planBases.find((b) => b.name === name)?.on;
+        if (turningOff && planBases.filter((b) => b.on).length <= 1) { toast('Keep at least one base in the plan.', 'info'); return; }
+        await saveSettings({ ...settings, yarnBases: (settings?.yarnBases || []).map((b: any) => (b?.myName === name ? { ...b, specialty: !!turningOff } : b)) });
     };
     const removeColorway = (c: string) => setEdits((e) => ({ ...e, removed: [...new Set([...e.removed, c])], added: e.added.filter((x) => x !== c) }));
     const addColorway = (c: string) => c && setEdits((e) => ({ ...e, added: [...new Set([...e.added, c])], removed: e.removed.filter((x) => x !== c) }));
@@ -312,6 +321,8 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
                         addLabTest={addLabTest}
                         removeLabTest={removeLabTest}
                         planAnyway={planAnyway}
+                        planBases={planBases}
+                        toggleBase={saveSettings ? toggleBase : undefined}
                     />
 
                     {/* Yarn to order */}
@@ -541,7 +552,7 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
 }
 
 /** The auto-built batch plan: batches → colorway pairs (+ gradient tray), editable before drafting. */
-function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway }) {
+function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway, planBases = [], toggleBase = undefined }) {
     const [labPick, setLabPick] = useState('');
     const sumYarns = (pans: any[]) => {
         const m = new Map<string, number>();
@@ -581,8 +592,20 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                 </div>
             </div>
             <p className="text-xs text-gray-500 mb-2">{STOCK_BIAS_HELP[edits.stockBias || 'balanced']}</p>
+            {planBases.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 mb-3 text-sm" title="Only these bases are dyed automatically: pan fill, sales mixes, yarn to order. Sales on the others are planned on these. Same switch as Specialty base in Yarn Bases.">
+                    <span className="text-gray-600">Plan with</span>
+                    {planBases.map((b) => (
+                        <button key={b.name} type="button" aria-pressed={b.on} disabled={!toggleBase}
+                            onClick={() => toggleBase?.(b.name)}
+                            className={`px-2.5 py-1 text-xs rounded-full border ${b.on ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white border-gray-300 text-gray-500 line-through'} disabled:opacity-60`}>
+                            {b.on ? '✓ ' : ''}{b.name}
+                        </button>
+                    ))}
+                </div>
+            )}
             <p className="text-sm text-gray-500 mb-4">
-                Built automatically from Dye next: each colorway as a pair of pans (2 × 400g tonal, 2 × 300g variegated/speckled), 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch, plus a gradient tray while dyes still need one. Each size is dyed up to its restock range (minis 5–12, 50g 6–10, 100g 4–8 in stock, counting what's on hand and coming); a pair goes up to 2 skeins over only when nothing else fills it, and its pans say so. Best sellers lead; {RESERVED_STOCK_RACKS} racks per batch go to colors that are only below your stock minimums, emptiest first, so every color gets stocked in turn. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
+                Built automatically from Dye next: each colorway as a pair of pans (2 × 400g tonal, 2 × 300g variegated/speckled), 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch (picked so the racks can fill: a combo your colors already have plenty of can't take their top-up pairs), plus a gradient tray while dyes still need one. Each size is dyed up to its restock range (minis 5–12, 50g 6–10, 100g 4–8 in stock, counting what's on hand and coming); a pair goes up to 2 skeins over only when nothing else fills it, and its pans say so. Best sellers lead; {RESERVED_STOCK_RACKS} racks per batch go to colors that are only below your stock minimums, emptiest first, so every color gets stocked in turn. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
             </p>
             {plan.blocked?.length > 0 && (
                 <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
