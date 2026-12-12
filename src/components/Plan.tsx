@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
-import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, isSpecialtyBase, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
+import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, isSpecialtyBase, MICRO_GRAMS, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
 import { promptDialog } from '../lib/dialog';
 import { addOnOrder, arrivalLabel, coverWithOrders, onOrderQty } from '../lib/onOrder';
 import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
@@ -86,12 +86,31 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
     };
     // Bases the plan uses (Yarn Bases' "Specialty base" flag, the same switch).
     const yarnBases: any[] = (settings?.yarnBases || []).filter((b: any) => b?.myName);
-    const planBases = yarnBases.map((b: any) => ({ name: String(b.myName), on: !isSpecialtyBase(b.myName, yarnBases) }));
-    const toggleBase = async (name: string) => {
+    // Sizes per base too (size.noPlan); micros are only for gradient trays.
+    const planBases = yarnBases.map((b: any) => ({
+        name: String(b.myName),
+        on: !isSpecialtyBase(b.myName, yarnBases),
+        sizes: (b.sizes || []).map((z: any) => Number(z.amount)).filter((h: number) => h > MICRO_GRAMS)
+            .map((h: number) => ({ grams: h, on: !(b.sizes || []).find((z: any) => Number(z.amount) === h)?.noPlan })),
+    }));
+    const plannedCount = planBases.filter((b) => b.on).reduce((t, b) => t + b.sizes.filter((z) => z.on).length, 0);
+    const toggleBase = async (name: string, grams?: number) => {
         if (!saveSettings) return;
-        const turningOff = planBases.find((b) => b.name === name)?.on;
-        if (turningOff && planBases.filter((b) => b.on).length <= 1) { toast('Keep at least one base in the plan.', 'info'); return; }
-        await saveSettings({ ...settings, yarnBases: (settings?.yarnBases || []).map((b: any) => (b?.myName === name ? { ...b, specialty: !!turningOff } : b)) });
+        const base = planBases.find((b) => b.name === name);
+        if (!base) return;
+        const turningOff = grams == null ? base.on : base.on && !!base.sizes.find((z) => z.grams === grams)?.on;
+        const losing = grams == null ? base.sizes.filter((z) => z.on).length : 1;
+        if (turningOff && plannedCount - losing <= 0) { toast('Keep at least one base and size in the plan.', 'info'); return; }
+        await saveSettings({
+            ...settings,
+            yarnBases: (settings?.yarnBases || []).map((b: any) => {
+                if (b?.myName !== name) return b;
+                if (grams == null) return { ...b, specialty: !!turningOff };
+                const sizes = (b.sizes || []).map((z: any) => (Number(z.amount) === grams ? { ...z, noPlan: !!turningOff } : z));
+                // Turning a size on for a base that's off turns the base on too.
+                return { ...b, sizes, ...(!base.on ? { specialty: false } : {}) };
+            }),
+        });
     };
     const removeColorway = (c: string) => setEdits((e) => ({ ...e, removed: [...new Set([...e.removed, c])], added: e.added.filter((x) => x !== c) }));
     const addColorway = (c: string) => c && setEdits((e) => ({ ...e, added: [...new Set([...e.added, c])], removed: e.removed.filter((x) => x !== c) }));
@@ -238,7 +257,7 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
                         </p>
                         {D.specialtyLow.length > 0 && (
                             <p className="text-xs text-gray-500 mb-3">
-                                Also low on <strong>specialty bases</strong> (not dyed automatically; these colors are planned on your default bases):{' '}
+                                Also low on <strong>bases or sizes you don't plan with</strong> (not dyed automatically; these colors are planned on the bases and sizes that are on):{' '}
                                 {D.specialtyLow.map((s) => `${s.colorway} · ${comboLabel(s.base!, s.hankSize!)}${s.soldOut ? ' (sold out)' : ''}`).join('; ')}.
                             </p>
                         )}
@@ -593,15 +612,30 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
             </div>
             <p className="text-xs text-gray-500 mb-2">{STOCK_BIAS_HELP[edits.stockBias || 'balanced']}</p>
             {planBases.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 mb-3 text-sm" title="Only these bases are dyed automatically: pan fill, sales mixes, yarn to order. Sales on the others are planned on these. Same switch as Specialty base in Yarn Bases.">
-                    <span className="text-gray-600">Plan with</span>
-                    {planBases.map((b) => (
-                        <button key={b.name} type="button" aria-pressed={b.on} disabled={!toggleBase}
-                            onClick={() => toggleBase?.(b.name)}
-                            className={`px-2.5 py-1 text-xs rounded-full border ${b.on ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white border-gray-300 text-gray-500 line-through'} disabled:opacity-60`}>
-                            {b.on ? '✓ ' : ''}{b.name}
-                        </button>
-                    ))}
+                <div className="mb-3 text-sm" title="Only these bases and sizes are dyed automatically: pan fill, sales mixes, yarn to order. Sales on the others still count; those colors are planned on what's on. Same switches as in Yarn Bases.">
+                    <div className="text-gray-600 mb-1">Plan with <span className="text-xs text-gray-400">(tap a base or a size to switch it on or off)</span></div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-2">
+                        {planBases.map((b) => (
+                            <div key={b.name} className="flex flex-wrap items-center gap-1">
+                                <button type="button" aria-pressed={b.on} disabled={!toggleBase}
+                                    onClick={() => toggleBase?.(b.name)}
+                                    className={`px-2.5 py-1 text-xs rounded-full border ${b.on ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white border-gray-300 text-gray-500 line-through'} disabled:opacity-60`}>
+                                    {b.on ? '✓ ' : ''}{b.name}
+                                </button>
+                                {b.sizes.map((z) => {
+                                    const on = b.on && z.on;
+                                    return (
+                                        <button key={z.grams} type="button" aria-pressed={on} disabled={!toggleBase}
+                                            aria-label={`${b.name} ${z.grams}g`}
+                                            onClick={() => toggleBase?.(b.name, z.grams)}
+                                            className={`px-2 py-1 text-xs rounded-full border ${on ? 'bg-teal-50 border-teal-300 text-teal-800' : 'bg-white border-gray-200 text-gray-400 line-through'} disabled:opacity-60`}>
+                                            {z.grams}g
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        ))}
+                    </div>
                 </div>
             )}
             <p className="text-sm text-gray-500 mb-4">
