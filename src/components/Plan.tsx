@@ -639,7 +639,7 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                 </div>
             )}
             <p className="text-sm text-gray-500 mb-4">
-                Built automatically from Dye next: each colorway as a pair of pans (2 × 400g tonal, 2 × 300g variegated/speckled), 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch (picked so the racks can fill: a combo your colors already have plenty of can't take their top-up pairs), plus a gradient tray while dyes still need one. Each size is dyed up to its restock range (minis 5–12, 50g 6–10, 100g 4–8 in stock, counting what's on hand and coming); a pair goes up to 2 skeins over only when nothing else fills it, and its pans say so. Best sellers lead; {RESERVED_STOCK_RACKS} racks per batch go to colors that are only below your stock minimums, emptiest first, so every color gets stocked in turn. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
+                Built automatically from Dye next: each colorway as a pair of pans (2 × 400g tonal, 2 × 300g variegated/speckled), 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch (picked so the racks can fill: a combo your colors already have plenty of can't take their top-up pairs), plus a gradient tray while dyes still need one. Each size is dyed up to its restock range (minis 5–12, 50g 6–10, 100g 4–8 in stock, counting what's on hand and coming); a pair goes up to 2 skeins over only when nothing else fills it, and its pans say so. Every rack gets filled: batches that fit together are merged, free racks take top-up pairs (within the range first, then up to 2 over), and if a batch's combos can't fill all 9 racks it switches to bases/sizes that can, moving colors that don't fit to a batch of their own. Untested Color Lab sketches can fill racks too (before anything goes over the range), at most 2 per batch. A lab pair goes on any Nova Fingering size plus any Luna DK size the batch dyes (both bases in the pair; 10× 20g + 8× 50g when it's Nova Fingering 20g + Luna DK 50g). Nothing is ever planned past 2 skeins over a size's range (e.g. 10 for 100g); if that leaves a rack empty, the batch says so. Best sellers lead; {RESERVED_STOCK_RACKS} racks per batch go to colors that are only below your stock minimums, emptiest first, so every color gets stocked in turn. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
             </p>
             {plan.blocked?.length > 0 && (
                 <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
@@ -755,6 +755,12 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                                         </button>
                                     </span>
                                 </div>
+                                {racks < 9 && (
+                                    <div className="px-3 sm:px-4 py-2 text-sm bg-amber-50 text-amber-900 border-b border-amber-200">
+                                        ⚠️ {9 - racks} rack{9 - racks === 1 ? '' : 's'} empty: on every base/size you plan with, the other colors are already at the top of their restock range, so a full pair would put them more than 2 skeins over (e.g. past 10 for 100g).
+                                        {' '}Turn on more bases or sizes in <strong>Plan with</strong>, or wait for sales to make room.
+                                    </div>
+                                )}
                                 <ul className="list-none m-0 p-0 divide-y divide-gray-100">
                                     {groups.map((g) => {
                                         const extra = extraCount(g);
@@ -770,11 +776,12 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                                                         {manual && <span className="ml-2 text-xs bg-blue-50 text-blue-700 rounded px-1.5 py-0.5">added</span>}
                                                         {plan.repeats?.[bi]?.includes(g[0].colorway) && <span className="ml-2 text-xs bg-purple-50 text-purple-700 rounded px-1.5 py-0.5" title="This color's other batch doesn't dye this base/size, so it gets a second pair here.">2nd pair</span>}
                                                         {lab && <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5">🎨 Color Lab test</span>}
+                                                        {lab && plan.filledLabs?.includes(g[0].colorway) && <span className="ml-2 text-xs bg-teal-50 text-teal-700 rounded px-1.5 py-0.5" title="Added to fill a rack nothing else could">fills the batch</span>}
                                                     </div>
                                                     <div className="text-gray-600 break-words">{sumYarns(g)}</div>
                                                     {extra > 0 && !fromBestSellers && !manual && !lab && <div className="text-xs text-gray-500">incl. {extra} extra skein{extra === 1 ? '' : 's'} to fill the pans</div>}
                                                 </div>
-                                                <button onClick={() => lab ? removeLabTest(String(g[0].colorSketchId)) : removeColorway(g[0].colorway)} className="text-gray-400 hover:text-red-600 px-1" aria-label={`Remove ${g[0].colorway} from the plan`} title="Remove from plan">✕</button>
+                                                <button onClick={() => lab && labIds.includes(String(g[0].colorSketchId)) ? removeLabTest(String(g[0].colorSketchId)) : removeColorway(g[0].colorway)} className="text-gray-400 hover:text-red-600 px-1" aria-label={`Remove ${g[0].colorway} from the plan`} title="Remove from plan">✕</button>
                                             </li>
                                         );
                                     })}

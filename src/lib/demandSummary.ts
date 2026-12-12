@@ -134,6 +134,10 @@ export function demandSummary(input: DemandInput) {
         labTests: (edits.labTests || [])
             .map((id) => (input.colorSketches || []).find((k) => String(k.id) === String(id)))
             .filter(Boolean),
+        // Untested sketches not picked yet: they may fill racks nothing else can.
+        labPool: labTestCandidates(input.colorSketches || [], input.dyeSessions || [], input.recipes)
+            .filter((c) => !c.tested && !(edits.labTests || []).map(String).includes(String(c.sketch.id)))
+            .map((c) => c.sketch),
         forceBatch: !!edits.forceBatch,
         stockBias: edits.stockBias || 'balanced',
     });

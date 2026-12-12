@@ -777,6 +777,7 @@ export const SIZE_BOUNDS: Record<number, { min: number; max: number }> = {
  * fill a full pair on the batch's combos otherwise (pan note says so).
  */
 export const OVER_RANGE_SKEINS = 2;
+
 export const sizeBounds = (h: number) => SIZE_BOUNDS[h] || { min: 1, max: 99 };
 /**
  * Skeins one session may dye of a color/base/size, given `have` already dyed
@@ -923,6 +924,7 @@ export interface AssignOptions {
     shelf?: Map<string, number>;              // spare undyed skeins per combo (base||size)
     shelfWeight?: number;                     // STOCK_BIAS_WEIGHT: how much yarn on hand sways the combo choice
     fillable?: (combos: string[]) => number;  // colors that could top up a free rack on these combos (full pair within their restock range)
+    labOk?: (combos: string[]) => boolean;    // a Color Lab pair fits these combos (one Nova Fingering + one Luna DK size)
 }
 /**
  * What one rack the combos can fill (with a top-up pair) is worth when
@@ -1006,10 +1008,13 @@ export function assignBatches(
         if (!c.needBased) return coverage(c, combos) > 0;
         // A stock-floor color takes whichever of its short sizes the batch
         // dyes (the rest wait for a later turn).
+        // Only a size it's actually short on counts (not one it merely sells).
         if (c.restock) return [...c.weights.keys()].some((k) => {
             if (!combos.includes(k)) return false;
             const h = Number(k.split('||')[1]) || 1;
-            return !o.canPair || o.canPair(combos, k, Math.floor((c.weights.get(k) || 0) / 1000 / h), panGramsFor(c), c.colorway, strict);
+            const qty = Math.floor((c.weights.get(k) || 0) / 1000 / h);
+            if (qty <= 0) return false;
+            return !o.canPair || o.canPair(combos, k, qty, panGramsFor(c), c.colorway, strict);
         });
         const k = top(c)!;
         if (!combos.includes(k)) return false;
@@ -1037,7 +1042,7 @@ export function assignBatches(
     // up to MAX_COMBOS_PER_BATCH: whichever let the most of the pool join.
     // `anyCombo`: take colors that don't sell in the batch's combos too (they
     // get dyed on them), keeping the combos as they are.
-    const fillSlot = (s: BatchSlot, pool: BatchCandidate[], anyCombo = false, must?: BatchCandidate) => {
+    const fillSlot = (s: BatchSlot, pool: BatchCandidate[], anyCombo = false, must?: BatchCandidate, reserve?: { pool: BatchCandidate[]; n: number }) => {
         const room = s.cap - used(s);
         if (room <= 0) return [];
         const pick = (combos: string[]) => {
@@ -1065,6 +1070,8 @@ export function assignBatches(
         let best: { combos: string[]; got: BatchCandidate[]; score: number } | null = null;
         for (const add of adds) {
             const combos = [...s.combos, ...add];
+            // A batch with Color Lab tests needs combos their pair fits on.
+            if (s.labs.length && o.labOk && !o.labOk(combos)) continue;
             // A set that can't make a full pair on its own never wins (unless nothing can).
             const got = pick(combos);
             // The batch's opening color must make it in (else it never would).
@@ -1084,10 +1091,15 @@ export function assignBatches(
             // a color with 5 fulls in stock: its pair needs 6+ fulls).
             const left = Math.max(0, room - got.length);
             const fillUp = left && o.fillable ? Math.min(left, o.fillable(combos)) : 0;
+            // The racks held for stock-floor colors (RESERVED_STOCK_RACKS)
+            // only help if the combos dye a size those colors are short on.
+            const reserved = reserve?.n ? Math.min(reserve.n, reserve.pool.filter((c) => fits(c, combos, true)).length) : 0;
             const score = (ok ? 1e6 : 0) + got.reduce((t, c) => t + coverage(c, combos), 0) - 0.6 * overOnly
-                + FILLABLE_RACK_WEIGHT * fillUp
+                + FILLABLE_RACK_WEIGHT * fillUp + reserved
                 + shelfBonus(add, got)
-                + add.reduce((t, k) => t + prior(k), 0) * 1e-4 - add.length * 1e-6;
+                + add.reduce((t, k) => t + prior(k), 0) * 1e-4 - add.length * 1e-6
+                // Lab batches: the studio's own lab recipe wins a tie.
+                + (s.labs.length && labCombos.length && labCombos.every((k) => combos.includes(k)) ? 1e-3 : 0);
             if (!best || score > best.score + 1e-9) best = { combos, got, score };
         }
         if (!best) return [];
@@ -1104,8 +1116,8 @@ export function assignBatches(
     // Place `pool` in the batch; `lead` (if any) must make it, else it's
     // reported (no combos can make a full pair for it — e.g. every size it
     // needs is near the top of its restock range) rather than looping.
-    const place = (s: BatchSlot, pool: BatchCandidate[], lead?: BatchCandidate) => {
-        const got = fillSlot(s, pool, false, lead);
+    const place = (s: BatchSlot, pool: BatchCandidate[], lead?: BatchCandidate, reserve?: { pool: BatchCandidate[]; n: number }) => {
+        const got = fillSlot(s, pool, false, lead, reserve);
         if (lead && !got.includes(lead)) { blocked.push(lead.colorway); return [...got, lead]; }
         return got;
     };
@@ -1114,7 +1126,9 @@ export function assignBatches(
         const lead = rest[0] || stockUp[0];
         if (labsLeft.length) {
             s.labs = labsLeft.splice(0, LAB_TESTS_PER_BATCH);
-            s.combos = [...labCombos];
+            // Any Nova Fingering + Luna DK sizes (o.labOk), picked with the
+            // batch's colors; else the lab recipe's own (labCombos).
+            s.combos = o.labOk ? [] : [...labCombos];
         } else {
             // The most urgent colorway left always makes this batch.
             s.combos = [top(lead)!];
@@ -1122,7 +1136,7 @@ export function assignBatches(
         if (rest.length) {
             const hold = Math.min(RESERVED_STOCK_RACKS, stockUp.length);
             s.cap -= hold;
-            const got = place(s, rest, s.labs.length ? undefined : rest[0]);
+            const got = place(s, rest, s.labs.length ? undefined : rest[0], { pool: stockUp, n: hold });
             s.cap += hold;
             rest = rest.filter((c) => !got.includes(c));
         }
@@ -1133,6 +1147,34 @@ export function assignBatches(
         }
         if (!used(s)) slots.pop();
     }
+    // Two batches that could be one: e.g. two leads that each only make a
+    // full pair by going a little over their range (only a batch's lead may)
+    // open a batch each on the same combos. Merge them while the combos (at
+    // most MAX_COMBOS_PER_BATCH, able to fill a tonal pair), racks, textured
+    // pans and lab tests allow, so their free racks aren't spread thin.
+    for (let i = 0; i < slots.length; i++) {
+        for (let j = i + 1; j < slots.length; j++) {
+            const a = slots[i], b = slots[j];
+            const combos = [...new Set([...a.combos, ...b.combos])];
+            if (combos.length > MAX_COMBOS_PER_BATCH || !feasible(combos, TONAL_PAN_GRAMS)) continue;
+            if (a.labs.length + b.labs.length > LAB_TESTS_PER_BATCH) continue;
+            if ((a.labs.length || b.labs.length) && (o.labOk ? !o.labOk(combos) : combos.length !== a.combos.length && combos.length !== b.combos.length)) continue;
+            const cap = RACKS_PER_BATCH - (i < trays ? 1 : 0);
+            if (used(a) + used(b) > cap) continue;
+            if (texturedPans(a) + texturedPans(b) > MAX_TEXTURED_PANS_PER_BATCH) continue;
+            const moved = colorways.filter((c) => b.colorways.includes(c.colorway));
+            if (moved.some((c) => c.textured) && !feasible(combos, TEXTURED_PAN_GRAMS)) continue;
+            if (combos.length > a.combos.length && moved.some((c) => !fits(c, combos))) continue;
+            a.combos = combos;
+            a.colorways.push(...b.colorways);
+            a.labs.push(...b.labs);
+            texturedIn.set(a, (texturedIn.get(a) || 0) + (texturedIn.get(b) || 0));
+            slots.splice(j, 1);
+            j--;
+        }
+    }
+    // Trays go to the first batches again (merging may have freed one).
+    slots.forEach((s, i) => { s.tray = i < trays; s.cap = RACKS_PER_BATCH - (s.tray ? 1 : 0); });
     if (!slots.length && forceBatch && fillers.length) open();
     let pool = fillers.filter((f) => topCombo(f));
     for (const s of slots) {
@@ -1145,6 +1187,8 @@ export function assignBatches(
         const got = fillSlot(s, pool, true);
         pool = pool.filter((c) => !got.includes(c));
     }
+    // A lab-only batch nothing chose combos for: the lab recipe's own.
+    slots.forEach((s) => { if (s.labs.length && !s.combos.length) s.combos = [...labCombos]; });
     return { slots: slots.filter((s) => used(s) > 0), noCombo, blocked };
 }
 
@@ -1203,6 +1247,7 @@ export interface RestockOptions {
     combos?: string[];                                   // only these base||size combos (the batch's two)
     have?: (colorway: string, combo: string) => number;  // dyed skeins on hand + coming (restock range, dyeBounds)
     noOver?: boolean;                                    // never past the restock range (no OVER_RANGE_SKEINS)
+    over?: number;                                       // skeins a size may go past its max when it has to (default OVER_RANGE_SKEINS)
 }
 
 /**
@@ -1276,7 +1321,7 @@ export function buildRestockPans(
             const globalShare = new Map((opts.globalMix || []).map((m) => [`${m.base}||${m.hankSize}`, m.share]));
             const add = (base: string, hankSize: number, share: number) => {
                 const key = `${base}||${hankSize}`;
-                if (!cand.has(key)) cand.set(key, { key, base, hankSize, share, need: need.get(key)?.need || 0, global: globalShare.get(key) || 0, shelf: opts.stock?.get(key) || 0, ...boundsOf(key, hankSize), over: dyeBounds(hankSize, opts.have ? opts.have(colorway, key) : 0, OVER_RANGE_SKEINS).max });
+                if (!cand.has(key)) cand.set(key, { key, base, hankSize, share, need: need.get(key)?.need || 0, global: globalShare.get(key) || 0, shelf: opts.stock?.get(key) || 0, ...boundsOf(key, hankSize), over: dyeBounds(hankSize, opts.have ? opts.have(colorway, key) : 0, opts.over ?? OVER_RANGE_SKEINS).max });
             };
             need.forEach((v) => add(v.base, v.hankSize, 0));
             mix.forEach((m) => { const c = cand.get(`${m.base}||${m.hankSize}`); if (c) c.share = m.share; else add(m.base, m.hankSize, m.share); });
@@ -1486,6 +1531,7 @@ export interface RestockPlanInput {
     supply?: Supply;                // on hand + coming (Pipeline incl. Ready for Labels, planned sessions)
     windowDays?: number;
     labTests?: any[];               // Color Lab sketches to test (each as a pair of colorLab pans)
+    labPool?: any[];                // untested Color Lab sketches that may fill racks nothing else can
     forceBatch?: boolean;           // plan a batch even if nothing is running low
     stockBias?: StockBias;          // how much yarn on hand steers the plan (default balanced)
 }
@@ -1556,8 +1602,8 @@ export function planRestock(input: RestockPlanInput) {
             : { colorway: s.colorway!, recipeId: s.recipeId, base: s.base!, hankSize: s.hankSize!, qty: s.suggest });
     const manual = (input.added || []).filter((c) => !removed.has(c) && !retired(c) && !chosen.some((x) => x.colorway === c));
     const asEmpty = (c: string) => ({ colorway: c, recipeId: findRecipeByName(recipes, c)?.id, base: '', hankSize: 0, qty: 0 });
-    // Color Lab tests: a pair per sketch (LAB_TEST_PANS — Nova Fingering 20g +
-    // Luna DK 50g only).
+    // Color Lab tests: a pair per sketch, on any Nova Fingering + Luna DK
+    // sizes the batch dyes (labPairOn; LAB_TEST_PANS on 20g + 50g).
     const labByName = new Map<string, any>();
     for (const k of input.labTests || []) {
         const name = String(k.customName || k.colorId || 'Color Lab test');
@@ -1718,6 +1764,7 @@ export function planRestock(input: RestockPlanInput) {
             allCombos, feasible, canPair, bounds: boundsFor, prior: (k) => priorShare.get(k) || 0,
             shelf: shelfAtStart, shelfWeight: stockWeight,
             fillable: input.fill ? fillable : undefined,
+            labOk: labOkOn,
             texturedLabs: new Set([...labByName.entries()].filter(([, k]) => isTexturedColor(k)).map(([n]) => n)),
         }
     );
@@ -1738,7 +1785,8 @@ export function planRestock(input: RestockPlanInput) {
         extras.push(...slot.colorways.filter((c) => fillerSet.has(c) && built.pans.some((p) => p.colorway === c)));
         const load = [
             ...built.pans.map((p) => ({ ...p, id: stamp + seq++ / 1000 })),
-            ...labPans.filter((p) => slot.labs.includes(p.colorway)),
+            // Lab pairs on this batch's combos (any Nova Fingering + Luna DK sizes).
+            ...slot.labs.flatMap((n) => labTestPans(n, labByName.get(n), ctx, input.units, slot.combos)),
         ];
         pans.push(...load);
         return { slot, load: sortPansInDyeOrder(load, recipes, input.inventory), repeats: [] as string[] };
@@ -1800,35 +1848,161 @@ export function planRestock(input: RestockPlanInput) {
         b.repeats.push(...new Set(extra.map((p: any) => p.colorway)));
         b.load = sortPansInDyeOrder([...b.load, ...extra], recipes, input.inventory);
     }
-    // Never leave a rack empty: racks still free take a top-up pair of the
-    // next color in line (rackFillNames) that can make a full pair on this
-    // batch's combos within its restock range.
-    for (const b of built) {
-        const inBatch = new Set(b.load.map((p: any) => p.colorway).filter(Boolean));
-        let room = b.slot.cap - inBatch.size;
-        if (room <= 0) continue;
-        const combos = combosOf(b.load);
-        let textured = 2 * [...inBatch].filter(texturedName).length;
-        const fill: any[] = [];
-        // Within the restock range first; only then may a pair go over.
-        for (const noOver of [true, false]) for (const c of rackFillNames) {
-            if (room <= 0) break;
-            if (inBatch.has(c)) continue;
-            if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
-            const add = buildRestockPans([asEmpty(c)], recipes, { ...restockOpts, combos: combos.length ? combos : undefined, noOver });
-            if (!add.pans.length) continue;
-            notePlanned(add.pans);
-            topUps += add.topUps;
-            fill.push(...add.pans.map((p) => ({ ...p, id: stamp + seq++ / 1000 })));
-            inBatch.add(c);
-            if (texturedName(c)) textured += 2;
-            if (!extras.includes(c)) extras.push(c);
-            room--;
+    // Never leave a rack empty. Racks still free take top-up pairs of the
+    // next colors in line (rackFillNames) on the batch's combos: within the
+    // restock range first, then least over first. If the batch's combos can't
+    // fill every rack that way, it switches to the combos (any one or two
+    // base/sizes in Plan with) that can, keeping as many of its colors as
+    // possible; colors that don't fit the new combos move to a new batch,
+    // which fills the same way. Nothing ever goes past OVER_RANGE_SKEINS over
+    // the range: if no combos can fill a rack within that, it stays empty
+    // (the Plan page says so).
+    const overLevels = (max: number) => {
+        const out: { noOver: boolean; over?: number }[] = [{ noOver: true }];
+        for (let over = OVER_RANGE_SKEINS; over <= max; over++) out.push({ noOver: false, over });
+        return out;
+    };
+    const comboSets: string[][] = [];
+    allCombos.forEach((x, i) => {
+        comboSets.push([x]);
+        allCombos.slice(i + 1).forEach((y) => comboSets.push([x, y]));
+    });
+    const pairOf = (p: any) => (p.yarns || []).map((y: any) => [comboKey(p.colorway, y.base, Number(y.hankSize)), Number(y.quantity) || 0] as [string, number]);
+    const unnote = (ps: any[]) => ps.forEach((p: any) => (p.type === 'pan' ? pairOf(p) : []).forEach(([k, q]: [string, number]) => planHave.set(k, (planHave.get(k) || 0) - q)));
+    const fillTrial = (colors: string[], fixed: any[] | null, labNames: string[], texturedLabs: number, combos: string[], cap: number, maxOver: number) => {
+        const labCount = labNames.length;
+        const stock = new Map(restockOpts.stock);
+        const local = new Map<string, number>();
+        const opts: RestockOptions = {
+            ...restockOpts, stock, combos,
+            have: (cw, k) => restockOpts.have!(cw, k) + (local.get(comboKey(cw, ...k.split('||') as [string, any])) || 0),
+        };
+        const note = (ps: any[]) => ps.forEach((p: any) => (p.type === 'pan' ? pairOf(p) : []).forEach(([k, q]: [string, number]) => local.set(k, (local.get(k) || 0) + q)));
+        const out: any[] = [];
+        const kept: string[] = [];
+        const dropped: string[] = [];
+        const fills: string[] = [];
+        let textured = texturedLabs, room = cap - labCount, tops = 0, over = 0;
+        // The batch's own lab tests, on these combos.
+        if (!fixed) labNames.forEach((n) => out.push(...labTestPans(n, labByName.get(n) || labPool.find(([x]) => x === n)?.[1] || {}, ctx, input.units, combos)));
+        if (fixed) {
+            note(fixed);
+            out.push(...fixed);
+            kept.push(...new Set(fixed.map((p: any) => p.colorway)));
+            room -= kept.length;
+            textured += 2 * kept.filter(texturedName).length;
+        } else {
+            for (const c of colors) {
+                if (room <= 0 || (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH)) { dropped.push(c); continue; }
+                const items = fillerSet.has(c) || !itemsOf(base, c).length ? [asEmpty(c)] : itemsOf(base, c);
+                // A color dyed for what it needs goes where those sizes are dyed.
+                const needs = items.filter((x) => x.qty > 0 && x.base && x.hankSize && isPlannedCombo(x.base, x.hankSize, ctx.catalog));
+                if (needs.length && !needs.some((x) => combos.includes(comboOf(x.base, x.hankSize)))) { dropped.push(c); continue; }
+                const add = buildRestockPans(items, recipes, opts);
+                if (!add.pans.length) { dropped.push(c); continue; }
+                note(add.pans); out.push(...add.pans); kept.push(c); tops += add.topUps; room--;
+                if (texturedName(c)) textured += 2;
+            }
         }
-        if (!fill.length) continue;
-        pans.push(...fill);
-        b.load = sortPansInDyeOrder([...b.load, ...fill], recipes, input.inventory);
+        // Sellers within their range first, then Color Lab tests (at most
+        // LAB_TESTS_PER_BATCH a batch; their fixed combos must be the
+        // batch's), then sellers up to OVER_RANGE_SKEINS over.
+        const labs: string[] = [];
+        const addLabs = () => {
+            if (!labOkOn(combos)) return;
+            for (const [name, sk] of labPool) {
+                if (room <= 0 || labCount + labs.length >= LAB_TESTS_PER_BATCH) break;
+                if (labsUsed.has(name)) continue;
+                if (isTexturedColor(sk) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
+                out.push(...labTestPans(name, sk, ctx, input.units, combos));
+                labs.push(name); room--;
+                if (isTexturedColor(sk)) textured += 2;
+            }
+        };
+        for (const lv of overLevels(maxOver)) for (const c of [...rackFillNames, ...(lv.noOver ? [LAB_MARK] : [])]) {
+            if (room <= 0) break;
+            if (c === LAB_MARK) { addLabs(); continue; }
+            if (kept.includes(c) || fills.includes(c)) continue;
+            if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
+            const add = buildRestockPans([asEmpty(c)], recipes, { ...opts, ...lv });
+            if (!add.pans.length) continue;
+            note(add.pans); out.push(...add.pans); fills.push(c); tops += add.topUps; room--;
+            over += lv.over || 0;
+            if (texturedName(c)) textured += 2;
+        }
+        return { combos, pans: out, kept, dropped, fills, labs, room, over, tops, stock, local, fixed: !!fixed };
+    };
+    const filledLabs: string[] = [];
+    const droppedOnce = new Set<string>();
+    // Untested Color Lab sketches (not already in the plan or taken out).
+    const LAB_MARK = '\u0000lab';
+    const labsUsed = new Set<string>([...labByName.keys()]);
+    const labPool: [string, any][] = (input.fill ? input.labPool || [] : [])
+        .map((k: any) => [String(k.customName || k.colorId || 'Color Lab test'), k] as [string, any])
+        .filter(([n]) => !labsUsed.has(n) && !removed.has(n) && !base.some((c) => c.colorway === n));
+    for (let bi = 0; bi < built.length && bi < 50; bi++) {
+        const b = built[bi] as typeof built[number] & { pending?: string[] };
+        const labLoad = b.load.filter((p: any) => p.type === 'colorLab');
+        const panLoad = b.load.filter((p: any) => p.type === 'pan');
+        const colors = b.pending || [...new Set(panLoad.map((p: any) => p.colorway))].sort((x, y) => {
+            const ix = order.indexOf(x), iy = order.indexOf(y);
+            return (ix < 0 ? 1e6 : ix) - (iy < 0 ? 1e6 : iy);
+        });
+        const cap = b.slot.cap;
+        const labTextured = 2 * [...new Set(labLoad.map((p: any) => p.colorway))].filter(texturedName).length;
+        if (!b.pending && cap - colors.length - new Set(labLoad.map((p: any) => p.colorway)).size <= 0) continue;
+        unnote(panLoad);
+        const current = combosOf(b.load);
+        const labNames = [...new Set(labLoad.map((p: any) => String(p.colorway)))];
+        const hasTextured = colors.some(texturedName);
+        // Any set that can fill a tonal pair (and a textured one, if a
+        // textured color is in) — or a lab pair, while there are sketches to
+        // test. A batch with lab tests keeps to sets their pair fits on.
+        const sets = comboSets.filter((k) => (labLoad.length ? labOkOn(k) : feasible(k, TONAL_PAN_GRAMS) || (labPool.length > 0 && labOkOn(k))) && (!hasTextured || feasible(k, TEXTURED_PAN_GRAMS)));
+        let best: ReturnType<typeof fillTrial> | null = null;
+        const score = (t: ReturnType<typeof fillTrial>) => (t.room <= 0 ? 1e9 : -1e6 * t.room) + 1e3 * t.kept.length - t.over - 0.1 * t.labs.length + (t.fixed ? 0.5 : 0);
+        // Never past OVER_RANGE_SKEINS over a size's max (e.g. 100g: 10).
+        for (const maxOver of [OVER_RANGE_SKEINS]) {
+            if (current.length && !b.pending) {
+                const t = fillTrial(colors, panLoad, labNames, labTextured, current, cap, maxOver);
+                if (!best || score(t) > score(best)) best = t;
+            }
+            if (best && best.room <= 0 && best.fixed) break;
+            for (const k of sets) {
+                const t = fillTrial(colors, null, labNames, labTextured, k, cap, maxOver);
+                if (!best || score(t) > score(best)) best = t;
+            }
+            if (best && best.room <= 0) break;
+        }
+        if (!best) { notePlanned(panLoad); continue; }
+        // Commit the winner.
+        restockOpts.stock!.clear();
+        best.stock.forEach((q, k) => restockOpts.stock!.set(k, q));
+        best.local.forEach((q, k) => planHave.set(k, (planHave.get(k) || 0) + q));
+        const fresh = best.fixed ? best.pans.slice(panLoad.length) : best.pans;
+        const withIds = fresh.map((p: any) => ({ ...p, id: stamp + seq++ / 1000 }));
+        if (!best.fixed) {
+            const gone = new Set([...panLoad, ...labLoad]);
+            for (let i = pans.length - 1; i >= 0; i--) if (gone.has(pans[i])) pans.splice(i, 1);
+        }
+        pans.push(...withIds);
+        topUps += best.tops;
+        best.fills.forEach((c) => { if (!extras.includes(c)) extras.push(c); });
+        best.labs.forEach((n) => { labsUsed.add(n); filledLabs.push(n); });
+        b.slot.labs.push(...best.labs);
+        b.slot.combos = best.combos;
+        // (Lab tests are rebuilt in withIds when the combos changed.)
+        b.load = sortPansInDyeOrder([...(best.fixed ? [...labLoad, ...panLoad] : []), ...withIds], recipes, input.inventory);
+        delete b.pending;
+        // Colors that don't fit the new combos get a batch of their own.
+        const moved = best.dropped.filter((c) => !droppedOnce.has(c));
+        best.dropped.filter((c) => droppedOnce.has(c)).forEach((c) => { if (!fillerSet.has(c)) unplanned.push(c); });
+        if (moved.length) {
+            moved.forEach((c) => droppedOnce.add(c));
+            built.push({ slot: { combos: [], colorways: moved, labs: [], tray: false, cap: RACKS_PER_BATCH }, load: [], repeats: [], pending: moved } as any);
+        }
     }
+    for (let i = built.length - 1; i >= 0; i--) if (!built[i].load.length) built.splice(i, 1);
     // Dye what's on the shelf first: batches your undyed yarn already covers
     // (after what planned sessions use) go first, in urgency order; the rest
     // follow in urgency order. Each batch records what it's short of.
@@ -1865,7 +2039,7 @@ export function planRestock(input: RestockPlanInput) {
     // Gradient trays go last in the oven order, one per batch while dyes need one.
     const batches = ordered.map((b, bi) => (b.slot.tray && dyes.length ? [...b.load, gradientTray(dyes.shift()!, trayYarn, bi)] : b.load));
     const repeats = ordered.map((b) => b.repeats);
-    return { pans, topUps, unplanned, blocked, batches, yarnShort, repeats, extras, manual, gradientDyes, labTests: [...labByName.keys()], adjust };
+    return { pans, topUps, unplanned, blocked, batches, yarnShort, repeats, extras, manual, gradientDyes, labTests: [...labByName.keys(), ...filledLabs], filledLabs, adjust };
 }
 
 
@@ -1936,9 +2110,9 @@ export function labTestCandidates(sketches: any[], sessions: any[], recipes: Rec
 
 
 /**
- * The studio's Color Lab test pair (fixed recipe): just two combos, so a test
- * batch stays within MAX_COMBOS_PER_BATCH — and still shows the color on Nova
- * Fingering AND Luna DK.
+ * The studio's Color Lab test pair on Nova Fingering 20g + Luna DK 50g. On
+ * other sizes of the two bases, labPairOn builds the pair instead — always
+ * both bases, so the test shows the color on Nova Fingering AND Luna DK.
  *   Pan 1: 10 × Nova Fingering 20g + 2 × Luna DK 50g
  *   Pan 2: 6 × Luna DK 50g
  */
@@ -1947,11 +2121,37 @@ export const LAB_TEST_PANS: { base: string; hankSize: number; quantity: number }
     [{ base: 'Luna DK', hankSize: 50, quantity: 6 }],
 ];
 
-/** A Color Lab test pair for a sketch (see LAB_TEST_PANS). */
-export function labTestPans(name: string, sketch: any, ctx: DemandContext, _units?: Unit[]) {
+/** The two bases every Color Lab test pair shows the color on. */
+export const LAB_BASES = ['Nova Fingering', 'Luna DK'];
+export const LAB_PAN_GRAMS = 300;
+
+/**
+ * A Color Lab test pair on a batch's combos: any Nova Fingering size plus any
+ * Luna DK size (both bases in the pair), 2 × LAB_PAN_GRAMS. On Nova Fingering
+ * 20g + Luna DK 50g it's the studio recipe (LAB_TEST_PANS). null when the
+ * combos don't have one of each base or can't fill the pans exactly.
+ */
+export function labPairOn(combos: string[], catalog: YarnBase[] = []): { base: string; hankSize: number; quantity: number }[][] | null {
+    const of = (name: string) => combos.filter((k) => normText(k.split('||')[0]) === normText(name));
+    const nf = of(LAB_BASES[0]), ld = of(LAB_BASES[1]);
+    if (nf.length !== 1 || ld.length !== 1) return null;
+    const baseName = (b: string) => catalog.find((x) => normText(x.myName) === normText(b))?.myName || b;
+    const [nb, nh] = nf[0].split('||'), [lb, lh] = ld[0].split('||');
+    if (Number(nh) === 20 && Number(lh) === 50) return LAB_TEST_PANS.map((pan) => pan.map((y) => ({ ...y, base: baseName(y.base) })));
+    const opts = [nf[0], ld[0]].map((k) => { const [b, h] = k.split('||'); return { key: k, base: b, hankSize: Number(h), share: 1, need: 1, min: 1, max: 99 }; });
+    const solved = solvePairCounts(opts, 2, LAB_PAN_GRAMS);
+    if (!solved) return null;
+    void nb; void lb;
+    return solved.split.map((pan) => pan.filter((y) => y.n > 0).map((y) => ({ base: y.base, hankSize: y.hankSize, quantity: y.n })));
+}
+export const labOkOn = (combos: string[]) => !!labPairOn(combos);
+
+/** A Color Lab test pair for a sketch on `combos` (labPairOn; default the studio recipe, LAB_TEST_PANS). */
+export function labTestPans(name: string, sketch: any, ctx: DemandContext, _units?: Unit[], combos?: string[]) {
     // Use the catalog's spelling of the base names when present.
     const baseName = (b: string) => ctx.catalog.find((x) => normText(x.myName) === normText(b))?.myName || b;
-    return LAB_TEST_PANS.map((recipe, i) => {
+    const recipe = (combos && labPairOn(combos, ctx.catalog)) || LAB_TEST_PANS;
+    return recipe.map((recipe, i) => {
         const yarns = recipe.map((y) => ({ ...y, base: baseName(y.base) }));
         return {
             id: Date.now() + Math.random(),
