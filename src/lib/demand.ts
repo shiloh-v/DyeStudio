@@ -18,17 +18,19 @@ import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
 
 export interface ShopifyMapping {
-    kind?: 'colorway' | 'kit' | 'oneoff' | 'ignore';
+    kind?: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore';
     recipeId?: number;
+    recipeIds?: number[]; // 'mixed': colorways the sales are spread across (none = base only)
     kitId?: number;
     base?: string;
     hankSize?: number;
 }
 
 export interface Resolved {
-    kind: 'colorway' | 'kit' | 'oneoff' | 'ignore' | 'unknown';
+    kind: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore' | 'unknown';
     recipeId?: number;
     colorway?: string;
+    colorways?: { recipeId: number; name: string }[]; // 'mixed' only
     kitId?: number;
     kitName?: string;
     base?: string;
@@ -139,6 +141,14 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
     if (m.kind === 'kit' && m.kitId != null) {
         const kit = ctx.kits.find((k) => Number(k.id) === Number(m.kitId));
         if (kit) out = { kind: 'kit', kitId: kit.id, kitName: kit.name, manual: true };
+    } else if (m.kind === 'mixed') {
+        // Mixed colors on one base: counts toward that base + size; spread
+        // evenly across the chosen colorways, if any.
+        const colorways = (m.recipeIds || [])
+            .map((id) => ctx.recipes.find((x) => Number(x.id) === Number(id)))
+            .filter((r): r is Recipe => !!r)
+            .map((r) => ({ recipeId: r.id, name: r.name }));
+        out = { kind: 'mixed', colorways, manual: true };
     } else if (m.kind === 'colorway' && m.recipeId != null) {
         const r = ctx.recipes.find((x) => Number(x.id) === Number(m.recipeId));
         if (r) out = { kind: 'colorway', recipeId: r.id, colorway: r.name, manual: true };
@@ -165,7 +175,7 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
         }
     }
 
-    if (out.kind === 'colorway') {
+    if (out.kind === 'colorway' || out.kind === 'mixed') {
         const baseEntry = m.base
             ? ctx.catalog.find((b) => b.myName === m.base) || ({ myName: m.base } as YarnBase)
             : autoBase(name, ctx.catalog);
@@ -184,13 +194,13 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
 /** Fully matched = we know colorway + base + size (or it's a kit / one-off / ignored). */
 export function isResolved(r: Resolved): boolean {
     if (r.kind === 'ignore' || r.kind === 'kit' || r.kind === 'oneoff') return true;
-    return r.kind === 'colorway' && !!r.base && !!r.hankSize;
+    return (r.kind === 'colorway' || r.kind === 'mixed') && !!r.base && !!r.hankSize;
 }
 
 // ---------- Units (one skein-level demand entry) ----------
 
 export interface Unit {
-    colorway: string;
+    colorway: string;  // '' for base-only sales (mixed colors, no colorway)
     recipeId?: number;
     base: string;      // '' when unknown
     hankSize: number;  // 0 when unknown
@@ -222,6 +232,12 @@ export function unitsForLine(line: SaleLine, ctx: DemandContext, resolveCache?: 
 
     if (r.kind === 'colorway' && r.colorway) {
         return [{ ...common, colorway: r.colorway, recipeId: r.recipeId, base: r.base || '', hankSize: r.hankSize || 0, qty, revenue }];
+    }
+    if (r.kind === 'mixed') {
+        const base = r.base || '', hankSize = r.hankSize || 0;
+        const cws = r.colorways || [];
+        if (!cws.length) return [{ ...common, colorway: '', base, hankSize, qty, revenue }];
+        return cws.map((c) => ({ ...common, colorway: c.name, recipeId: c.recipeId, base, hankSize, qty: qty / cws.length, revenue: revenue / cws.length }));
     }
     if (r.kind === 'kit') {
         const kit = ctx.kits.find((k) => Number(k.id) === Number(r!.kitId));
@@ -268,7 +284,8 @@ function aggregate(units: Unit[], keyFn: (u: Unit) => string, labelFn: (u: Unit)
         a._orders.add(u.order);
     }
     return [...map.values()]
-        .map(({ _orders, ...a }) => ({ ...a, orders: _orders.size }))
+        // Split sales (mixed colors) can leave fractions; keep one decimal.
+        .map(({ _orders, ...a }) => ({ ...a, units: Math.round(a.units * 10) / 10, orders: _orders.size }))
         .sort((x, y) => y.units - x.units || y.revenue - x.revenue);
 }
 
@@ -290,11 +307,13 @@ export function windowUnits(units: Unit[], today: string, days: number | null): 
     return units.filter((u) => u.date > from && u.date <= today);
 }
 
-export const byColorway = (units: Unit[]) => aggregate(units, (u) => u.colorway, (u) => u.colorway);
+// Base-only sales (no colorway) count toward bases but never toward a colorway or combo.
+const withColorway = (units: Unit[]) => units.filter((u) => u.colorway);
+export const byColorway = (units: Unit[]) => aggregate(withColorway(units), (u) => u.colorway, (u) => u.colorway);
 export const byBase = (units: Unit[]) =>
     aggregate(units, (u) => (u.base ? `${u.base}||${u.hankSize}` : '?'), (u) => comboLabel(u.base, u.hankSize));
 export const byCombo = (units: Unit[]) =>
-    aggregate(units, (u) => comboKey(u.colorway, u.base, u.hankSize), (u) => `${u.colorway} · ${comboLabel(u.base, u.hankSize)}`);
+    aggregate(withColorway(units), (u) => comboKey(u.colorway, u.base, u.hankSize), (u) => `${u.colorway} · ${comboLabel(u.base, u.hankSize)}`);
 
 /** Last `n` months (YYYY-MM), oldest first, ending with the month of `today`. */
 export function lastMonths(today: string, n: number): string[] {
