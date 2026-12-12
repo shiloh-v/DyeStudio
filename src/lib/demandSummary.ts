@@ -8,7 +8,7 @@ import { isCountable, isOwnBrand, lineRevenue, type SaleLine } from './shopify';
 import {
     makeContext, allUnits, windowUnits, byCombo, byColorway, computeSupply, dyeNext, costLookup,
     plannedSkeins, yarnToOrder, daysAgo, planRestock, dyeCadence, projectedBatchYarn, salesMix,
-    labTestCandidates, gradientTrayYarn, comboKey, isSpecialtyBase, withComboMinimum, type Unit, type StockBias,
+    labTestCandidates, gradientTrayYarn, comboKey, isPlannedCombo, withComboMinimum, type Unit, type StockBias,
 } from './demand';
 import { planDyeNeeds } from './dyeUsage';
 import { OUTCOME_COLORS } from './batches';
@@ -109,8 +109,9 @@ export function demandSummary(input: DemandInput) {
     // Specialty bases (Solis, Stardust, Nova DK…) are never dyed automatically,
     // so they're not listed in Dye next. Their demand still feeds the plan:
     // the color gets planned on default bases.
-    const suggestions = allSuggestions.filter((s) => !isSpecialtyBase(s.base!, ctx.catalog));
-    const specialtyLow = allSuggestions.filter((s) => isSpecialtyBase(s.base!, ctx.catalog));
+    // Same for base/sizes switched off in Plan → "Plan with".
+    const suggestions = allSuggestions.filter((s) => isPlannedCombo(s.base!, s.hankSize!, ctx.catalog));
+    const specialtyLow = allSuggestions.filter((s) => !isPlannedCombo(s.base!, s.hankSize!, ctx.catalog));
 
     // The restock plan: built automatically from dye-next, then the user's edits.
     const edits = input.planEdits || demandPrefs.planEdits();
@@ -154,7 +155,7 @@ export function demandSummary(input: DemandInput) {
     // already-planned sessions (+ projected). Leftovers for colors that are
     // already scheduled wait for a later batch and are ordered then.
     const planYarn = plannedSkeins(plan.batches.slice(0, planInHorizon).map((pans) => ({ pans })), ctx).byBaseSize;
-    const defaultMix = salesMix('', inWindow, units).filter((m) => !isSpecialtyBase(m.base, ctx.catalog));
+    const defaultMix = salesMix('', inWindow, units).filter((m) => isPlannedCombo(m.base, m.hankSize, ctx.catalog));
     const projected = projectedBatchYarn(projectedBatches, Math.min(projectedBatches, traysLeft), defaultMix, gradientTrayYarn(input.dyeSessions || [], ctx));
     const yarnOrder = yarnToOrder(
         [...planYarn.entries()].map(([k, q]) => { const [base, h] = k.split('||'); return { base, hankSize: Number(h), suggest: q }; }),

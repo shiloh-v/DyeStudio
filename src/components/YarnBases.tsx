@@ -26,7 +26,7 @@ const emptyForm = () => ({
     weightUnit: 'g',
     lengthUnit: 'yd',
     lengthPer100: '',
-    sizes: [{ amount: '', sku: '', packSize: '', packPrice: '', length: '', minStock: '' }],
+    sizes: [{ amount: '', sku: '', packSize: '', packPrice: '', length: '', minStock: '', noPlan: false }],
     notes: '',
 });
 
@@ -65,6 +65,7 @@ export function YarnBases({ settings, saveSettings }) {
                 packPrice: String(s.packPrice).trim() === '' ? '' : parseFloat(String(s.packPrice)),
                 length: String(s.length).trim() === '' ? '' : parseFloat(String(s.length)),
                 minStock: String(s.minStock ?? '').trim() === '' ? '' : Math.max(0, parseInt(String(s.minStock)) || 0),
+                ...(s.noPlan ? { noPlan: true } : {}),
             }));
         const aliases = String(formData.aliases || '')
             .split(',')
@@ -85,7 +86,7 @@ export function YarnBases({ settings, saveSettings }) {
             ...emptyForm(),
             ...b,
             aliases: (b.aliases || []).join(', '),
-            sizes: b.sizes && b.sizes.length ? b.sizes : [{ amount: '', sku: '', packSize: '', packPrice: '', length: '', minStock: '' }],
+            sizes: b.sizes && b.sizes.length ? b.sizes : [{ amount: '', sku: '', packSize: '', packPrice: '', length: '', minStock: '', noPlan: false }],
         });
         setEditingId(b.id);
         setShowForm(true);
@@ -97,7 +98,7 @@ export function YarnBases({ settings, saveSettings }) {
         }
     };
 
-    const addSize = () => setFormData({ ...formData, sizes: [...(formData.sizes || []), { amount: '', sku: '', packSize: '', packPrice: '', length: '', minStock: '' }] });
+    const addSize = () => setFormData({ ...formData, sizes: [...(formData.sizes || []), { amount: '', sku: '', packSize: '', packPrice: '', length: '', minStock: '', noPlan: false }] });
     const updateSize = (i, field, val) => {
         const next = [...(formData.sizes || [])];
         next[i] = { ...next[i], [field]: val };
@@ -260,6 +261,12 @@ export function YarnBases({ settings, saveSettings }) {
                                                             <input type="number" min={0} value={s.minStock ?? ''} onChange={(e) => updateSize(idx, 'minStock', e.target.value)} className="w-14 px-2 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500" placeholder="min" title="Batch planning keeps at least this many of every color in this size. Blank = the Plan tab's default." />
                                                         </div>
                                                     )}
+                                                    {plannable && !(formData.weightUnit === 'g' && Number(s.amount) > 0 && Number(s.amount) <= MICRO_GRAMS) && (
+                                                        <label className="flex items-center gap-1 text-sm text-gray-600" title="Dye this size automatically in the stock plan. Off: sales still count, but the color is planned on your other sizes.">
+                                                            <input type="checkbox" checked={!s.noPlan} onChange={(e) => updateSize(idx, 'noPlan', !e.target.checked)} />
+                                                            plan
+                                                        </label>
+                                                    )}
                                                     {(formData.sizes || []).length > 1 && (
                                                         <button type="button" onClick={() => removeSize(idx)} className="text-red-600 hover:bg-red-50 px-2 py-1 rounded ml-auto">✕</button>
                                                     )}
@@ -354,6 +361,7 @@ export function YarnBases({ settings, saveSettings }) {
                                                 {len ? ` · ${len.value}${lu}` : ''}
                                                 {each != null ? ` · $${each.toFixed(2)}/skein` : ''}
                                                 {String(s.minStock ?? '').trim() !== '' ? ` · keep ${s.minStock}` : ''}
+                                                {s.noPlan ? ' · not planned' : ''}
                                             </span>
                                         );
                                     })}

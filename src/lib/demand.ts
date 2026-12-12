@@ -623,6 +623,7 @@ export function withComboMinimum(
     const combos = catalog
         .filter((b) => b.myName && !isSpecialtyBase(b.myName, catalog))
         .flatMap((b) => (b.sizes || [])
+            .filter((z) => !(z as any).noPlan)
             .map((z) => ({ base: b.myName, hankSize: Number(z.amount), min: minOf(z) }))
             .filter((c) => c.hankSize > MICRO_GRAMS && c.min > 0));
     if (!combos.length) return suggestions;
@@ -800,6 +801,18 @@ export function isSpecialtyBase(base: string, catalog: YarnBase[]): boolean {
     const entry = catalog.find((b) => normText(b.myName) === normText(base));
     if (entry && typeof (entry as any).specialty === 'boolean') return (entry as any).specialty;
     return DEFAULT_SPECIALTY_BASES.some((n) => normText(n) === normText(base));
+}
+/**
+ * Whether the stock plan dyes this base/size automatically: the base isn't a
+ * specialty base and the size isn't switched off (`noPlan`, Plan → "Plan
+ * with"). Sales on one that isn't still count; the color is planned on the
+ * ones that are.
+ */
+export function isPlannedCombo(base: string, hankSize: number, catalog: YarnBase[]): boolean {
+    if (isSpecialtyBase(base, catalog)) return false;
+    const entry = catalog.find((b) => normText(b.myName) === normText(base));
+    const size = entry?.sizes?.find((z) => Number(z.amount) === Number(hankSize));
+    return !(size as any)?.noPlan;
 }
 export const RACKS_PER_BATCH = 9;
 export const GRADIENT_DEPTHS = [0.0625, 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2.0, 2.5, 3.0];
@@ -1148,9 +1161,9 @@ function gradientTray(dye: string, trayYarn: { base: string; hankSize: number },
 }
 
 /** The colorway's mix used to fill its pans: default bases, no micros, top 4 (else the shop's mix). */
-function fillMix(colorway: string, opts: RestockOptions, special: (b: string) => boolean) {
+function fillMix(colorway: string, opts: RestockOptions, special: (b: string, h?: number) => boolean) {
     const clean = (m: { base: string; hankSize: number; share: number }[]) =>
-        m.filter((x) => x.hankSize > MICRO_GRAMS && x.share > 0 && !special(x.base));
+        m.filter((x) => x.hankSize > MICRO_GRAMS && x.share > 0 && !special(x.base, x.hankSize));
     let mix = clean(opts.mix ? opts.mix(colorway) : []);
     if (!mix.length) mix = clean(opts.globalMix || []);
     return mix.slice(0, 4);
@@ -1166,7 +1179,7 @@ export function batchCandidate(
     const weights = new Map<string, number>();
     let needBased = false;
     for (const it of items) {
-        if (!it.base || !it.hankSize || it.qty <= 0 || special(it.base)) continue;
+        if (!it.base || !it.hankSize || it.qty <= 0 || special(it.base, it.hankSize)) continue;
         needBased = true;
         const k = comboOf(it.base, it.hankSize);
         weights.set(k, (weights.get(k) || 0) + 1000 * it.qty * it.hankSize);
@@ -1186,7 +1199,7 @@ export interface RestockOptions {
     sizesFor?: (base: string) => number[];                                             // catalog sizes of a base
     stock?: Map<string, number>;                         // spare undyed skeins per base||size (top-ups use it up)
     stockWeight?: number;                                // STOCK_BIAS_WEIGHT: prefer top-ups from `stock`
-    isSpecialty?: (base: string) => boolean;             // bases never used automatically
+    isSpecialty?: (base: string, hankSize?: number) => boolean; // bases (or base/sizes) never used automatically
     combos?: string[];                                   // only these base||size combos (the batch's two)
     have?: (colorway: string, combo: string) => number;  // dyed skeins on hand + coming (restock range, dyeBounds)
     noOver?: boolean;                                    // never past the restock range (no OVER_RANGE_SKEINS)
@@ -1225,7 +1238,7 @@ export function buildRestockPans(
         const need = new Map<string, { base: string; hankSize: number; need: number }>();
         const otherCombo: string[] = [];
         for (const it of items) {
-            if (!it.base || !it.hankSize || it.qty <= 0 || special(it.base)) continue;
+            if (!it.base || !it.hankSize || it.qty <= 0 || special(it.base, it.hankSize)) continue;
             if (opts.combos && !opts.combos.includes(comboOf(it.base, it.hankSize))) { otherCombo.push(`${it.base} ${it.hankSize}g`); continue; }
             const k = `${it.base}||${it.hankSize}`;
             const v = need.get(k) || { base: it.base, hankSize: it.hankSize, need: 0 };
@@ -1525,7 +1538,7 @@ export function planRestock(input: RestockPlanInput) {
         .filter((s) => {
             // Specialty demand is planned on default bases; a color already
             // being dyed in a session covers that.
-            if (isSpecialtyBase(s.base!, ctx.catalog)) return !sessionFor(s.colorway!);
+            if (!isPlannedCombo(s.base!, s.hankSize!, ctx.catalog)) return !sessionFor(s.colorway!);
             const sess = sessionForCombo(s.colorway!, s.base!, s.hankSize!);
             if (!sess) return true;
             // This combo is already in that session (one pair per color per
@@ -1538,7 +1551,7 @@ export function planRestock(input: RestockPlanInput) {
         })
         // Demand on a specialty base still says "dye this color", but on the
         // default bases (qty 0 = planned purely by mix).
-        .map((s) => isSpecialtyBase(s.base!, ctx.catalog)
+        .map((s) => !isPlannedCombo(s.base!, s.hankSize!, ctx.catalog)
             ? { colorway: s.colorway!, recipeId: s.recipeId, base: '', hankSize: 0, qty: 0 }
             : { colorway: s.colorway!, recipeId: s.recipeId, base: s.base!, hankSize: s.hankSize!, qty: s.suggest });
     const manual = (input.added || []).filter((c) => !removed.has(c) && !retired(c) && !chosen.some((x) => x.colorway === c));
@@ -1565,8 +1578,8 @@ export function planRestock(input: RestockPlanInput) {
         fill: input.fill,
         mix: (cw) => salesMix(cw, input.inWindow, input.units),
         globalMix: salesMix('', input.inWindow, input.units),
-        sizesFor: (b) => (ctx.catalog.find((x) => x.myName === b)?.sizes || []).map((z) => Number(z.amount)).filter((n) => n > 0),
-        isSpecialty: (b) => isSpecialtyBase(b, ctx.catalog),
+        sizesFor: (b) => (ctx.catalog.find((x) => x.myName === b)?.sizes || []).filter((z: any) => !z.noPlan).map((z) => Number(z.amount)).filter((n) => n > 0),
+        isSpecialty: (b, h) => (h ? !isPlannedCombo(b, h, ctx.catalog) : isSpecialtyBase(b, ctx.catalog)),
         stock: new Map(shelfAtStart),
         stockWeight,
         // Skeins earlier batches of this plan already dye count too, so a
