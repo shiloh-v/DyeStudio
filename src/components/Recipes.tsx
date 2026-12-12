@@ -6,7 +6,7 @@ import { unitList } from '../lib/units';
 import { recipeDyeCost } from '../lib/dyeCost';
 import type { Recipe } from '../types';
 import { demandSummary } from '../lib/demandSummary';
-import { byColorway } from '../lib/demand';
+import { byColorway, comboLabel, type Suggestion } from '../lib/demand';
 import { aliasesAfterRename } from '../lib/recipeMatch';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
@@ -23,8 +23,9 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
         const rank = new Map(recent.map((a, i) => [a.colorway, i + 1]));
         const recentUnits = new Map(recent.map((a) => [a.colorway, a.units]));
         const allTime = new Map(byColorway(D.units).map((a) => [a.colorway, a.units]));
-        const low = new Map<string, number>();
-        D.suggestions.forEach((s) => low.set(s.colorway!, Math.min(low.get(s.colorway!) ?? Infinity, s.weeksLeft)));
+        // Dye-next rows per colorway, one per base + size (already most urgent first).
+        const low = new Map<string, Suggestion[]>();
+        D.suggestions.forEach((s) => low.set(s.colorway!, [...(low.get(s.colorway!) || []), s]));
         return { label: D.win.label.toLowerCase(), rank, recentUnits, allTime, low };
     }, [sales, batches, recipes, kits, settings, inventory, dyeSessions, gradients]);
     const [showForm, setShowForm] = useState(false);
@@ -800,7 +801,7 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
     return (
     <div className="bg-white rounded-lg card-shadow p-4">
         <div className="flex justify-between items-start mb-3">
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
                 {recipe.recipeId && (
                     <p className="text-xs font-semibold text-teal-600 mb-1">{recipe.recipeId}</p>
                 )}
@@ -814,11 +815,6 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                         <span className="bg-teal-50 text-teal-700 rounded px-1.5 py-0.5 font-medium" title={`Shopify sales: ${demand.recentUnits.get(recipe.name) || 0} skeins in the last ${demand.label}, ${demand.allTime.get(recipe.name)} all time`}>
                             🛍️ {demand.rank.has(recipe.name) ? `#${demand.rank.get(recipe.name)} · ` : ''}{demand.recentUnits.get(recipe.name) || 0} sold · {demand.label}
                         </span>
-                        {demand.low.has(recipe.name) && (
-                            <span className={`rounded px-1.5 py-0.5 font-medium ${demand.low.get(recipe.name) < 2 ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`} title="On the Dye next list (Dye → Plan)">
-                                🧪 Dye soon · {demand.low.get(recipe.name).toFixed(1)} wk left
-                            </span>
-                        )}
                     </div>
                 )}
                 <div className="flex gap-2 items-center mt-1 flex-wrap">
@@ -850,6 +846,29 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                 </button>
             </div>
         </div>
+        {demand?.low.has(recipe.name) && (() => {
+            const rows = demand.low.get(recipe.name)!;
+            const shown = rows.slice(0, 3);
+            const status = (s: Suggestion) => s.soldOut ? 'sold out'
+                : Number.isFinite(s.weeksLeft) ? `${s.weeksLeft.toFixed(1)} wk`
+                : s.belowMin ? `under min ${s.belowMin}` : 'low';
+            const tone = (s: Suggestion) => s.soldOut || s.weeksLeft < 2 ? 'text-red-700'
+                : Number.isFinite(s.weeksLeft) ? 'text-amber-700' : 'text-gray-600';
+            const tip = (s: Suggestion) => `${comboLabel(s.base!, s.hankSize!)}: ${s.onHand} on hand${s.coming ? `, ${s.coming} coming` : ''}`
+                + `${s.perWeek > 0 ? `, ${s.perWeek.toFixed(1)} sold/wk` : ''} → dye ${s.suggest} (Dye → Plan)`;
+            return (
+                <div className="-mt-1 mb-3 rounded bg-amber-50/60 border border-amber-100 px-2 py-1 text-xs" title={rows.map(tip).join('\n')}>
+                    <p className="font-medium text-gray-700">🧪 Dye soon</p>
+                    {shown.map((s) => (
+                        <div key={s.key} className="flex justify-between gap-2">
+                            <span className="text-gray-700 truncate min-w-0">{comboLabel(s.base!, s.hankSize!)}</span>
+                            <span className={`font-medium whitespace-nowrap tabular-nums ${tone(s)}`}>{status(s)}</span>
+                        </div>
+                    ))}
+                    {rows.length > shown.length && <p className="text-gray-500">+{rows.length - shown.length} more on Dye → Plan</p>}
+                </div>
+            );
+        })()}
 
         {/* Photo Gallery */}
         {photos.length > 0 && (
