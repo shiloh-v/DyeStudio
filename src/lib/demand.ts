@@ -777,6 +777,12 @@ export const SIZE_BOUNDS: Record<number, { min: number; max: number }> = {
  * fill a full pair on the batch's combos otherwise (pan note says so).
  */
 export const OVER_RANGE_SKEINS = 2;
+/**
+ * Last resort for racks nothing else can fill: a top-up pair may go up to
+ * this many skeins past a size's max (least over first). An empty rack is
+ * wasted oven space; the pan notes say how far over it went.
+ */
+export const RACK_FILL_MAX_OVER = 6;
 export const sizeBounds = (h: number) => SIZE_BOUNDS[h] || { min: 1, max: 99 };
 /**
  * Skeins one session may dye of a color/base/size, given `have` already dyed
@@ -1133,6 +1139,34 @@ export function assignBatches(
         }
         if (!used(s)) slots.pop();
     }
+    // Two batches that could be one: e.g. two leads that each only make a
+    // full pair by going a little over their range (only a batch's lead may)
+    // open a batch each on the same combos. Merge them while the combos (at
+    // most MAX_COMBOS_PER_BATCH, able to fill a tonal pair), racks, textured
+    // pans and lab tests allow, so their free racks aren't spread thin.
+    for (let i = 0; i < slots.length; i++) {
+        for (let j = i + 1; j < slots.length; j++) {
+            const a = slots[i], b = slots[j];
+            const combos = [...new Set([...a.combos, ...b.combos])];
+            if (combos.length > MAX_COMBOS_PER_BATCH || !feasible(combos, TONAL_PAN_GRAMS)) continue;
+            if (a.labs.length + b.labs.length > LAB_TESTS_PER_BATCH) continue;
+            if ((a.labs.length || b.labs.length) && combos.length !== a.combos.length && combos.length !== b.combos.length) continue;
+            const cap = RACKS_PER_BATCH - (i < trays ? 1 : 0);
+            if (used(a) + used(b) > cap) continue;
+            if (texturedPans(a) + texturedPans(b) > MAX_TEXTURED_PANS_PER_BATCH) continue;
+            const moved = colorways.filter((c) => b.colorways.includes(c.colorway));
+            if (moved.some((c) => c.textured) && !feasible(combos, TEXTURED_PAN_GRAMS)) continue;
+            if (combos.length > a.combos.length && moved.some((c) => !fits(c, combos))) continue;
+            a.combos = combos;
+            a.colorways.push(...b.colorways);
+            a.labs.push(...b.labs);
+            texturedIn.set(a, (texturedIn.get(a) || 0) + (texturedIn.get(b) || 0));
+            slots.splice(j, 1);
+            j--;
+        }
+    }
+    // Trays go to the first batches again (merging may have freed one).
+    slots.forEach((s, i) => { s.tray = i < trays; s.cap = RACKS_PER_BATCH - (s.tray ? 1 : 0); });
     if (!slots.length && forceBatch && fillers.length) open();
     let pool = fillers.filter((f) => topCombo(f));
     for (const s of slots) {
@@ -1203,6 +1237,7 @@ export interface RestockOptions {
     combos?: string[];                                   // only these base||size combos (the batch's two)
     have?: (colorway: string, combo: string) => number;  // dyed skeins on hand + coming (restock range, dyeBounds)
     noOver?: boolean;                                    // never past the restock range (no OVER_RANGE_SKEINS)
+    over?: number;                                       // skeins a size may go past its max when it has to (default OVER_RANGE_SKEINS)
 }
 
 /**
@@ -1276,7 +1311,7 @@ export function buildRestockPans(
             const globalShare = new Map((opts.globalMix || []).map((m) => [`${m.base}||${m.hankSize}`, m.share]));
             const add = (base: string, hankSize: number, share: number) => {
                 const key = `${base}||${hankSize}`;
-                if (!cand.has(key)) cand.set(key, { key, base, hankSize, share, need: need.get(key)?.need || 0, global: globalShare.get(key) || 0, shelf: opts.stock?.get(key) || 0, ...boundsOf(key, hankSize), over: dyeBounds(hankSize, opts.have ? opts.have(colorway, key) : 0, OVER_RANGE_SKEINS).max });
+                if (!cand.has(key)) cand.set(key, { key, base, hankSize, share, need: need.get(key)?.need || 0, global: globalShare.get(key) || 0, shelf: opts.stock?.get(key) || 0, ...boundsOf(key, hankSize), over: dyeBounds(hankSize, opts.have ? opts.have(colorway, key) : 0, opts.over ?? OVER_RANGE_SKEINS).max });
             };
             need.forEach((v) => add(v.base, v.hankSize, 0));
             mix.forEach((m) => { const c = cand.get(`${m.base}||${m.hankSize}`); if (c) c.share = m.share; else add(m.base, m.hankSize, m.share); });
@@ -1811,11 +1846,15 @@ export function planRestock(input: RestockPlanInput) {
         let textured = 2 * [...inBatch].filter(texturedName).length;
         const fill: any[] = [];
         // Within the restock range first; only then may a pair go over.
-        for (const noOver of [true, false]) for (const c of rackFillNames) {
+        // Then, as a last resort, a little further over (least over first,
+        // up to RACK_FILL_MAX_OVER) rather than leave a rack empty.
+        const levels: { noOver: boolean; over?: number }[] = [{ noOver: true }];
+        for (let over = OVER_RANGE_SKEINS; over <= RACK_FILL_MAX_OVER; over++) levels.push({ noOver: false, over });
+        for (const lv of levels) for (const c of rackFillNames) {
             if (room <= 0) break;
             if (inBatch.has(c)) continue;
             if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
-            const add = buildRestockPans([asEmpty(c)], recipes, { ...restockOpts, combos: combos.length ? combos : undefined, noOver });
+            const add = buildRestockPans([asEmpty(c)], recipes, { ...restockOpts, combos: combos.length ? combos : undefined, ...lv });
             if (!add.pans.length) continue;
             notePlanned(add.pans);
             topUps += add.topUps;
