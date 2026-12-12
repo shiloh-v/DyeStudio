@@ -80,11 +80,12 @@ export function Demand({ sales, saveSales, shopifySync = null, refreshShopify, b
     const profitRows = useMemo(() => {
         const m = new Map<string, { colorway: string; units: number; revenue: number; cost: number }>();
         for (const u of inWindow) {
-            const v = m.get(u.colorway) || { colorway: u.colorway, units: 0, revenue: 0, cost: 0 };
+            const cw = u.colorway || 'Mixed colors (base only)';
+            const v = m.get(cw) || { colorway: cw, units: 0, revenue: 0, cost: 0 };
             v.units += u.qty; v.revenue += u.revenue; v.cost += getCost(u) * u.qty;
-            m.set(u.colorway, v);
+            m.set(cw, v);
         }
-        return [...m.values()].sort((a, b) => (b.revenue - b.cost) - (a.revenue - a.cost));
+        return [...m.values()].map((v) => ({ ...v, units: Math.round(v.units * 10) / 10 })).sort((a, b) => (b.revenue - b.cost) - (a.revenue - a.cost));
     }, [inWindow, getCost]);
 
     const months = useMemo(() => lastMonths(today, 12), [today]);
@@ -526,16 +527,18 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                 </div>
                                 <div className="text-xs">
                                     {res.kind === 'ignore' ? <span className="text-gray-500">Ignored (not yarn)</span>
+                                        : res.kind === 'mixed' ? <span className={ok ? 'text-teal-700' : 'text-amber-700'}>→ Mixed colors · {res.base ? comboLabel(res.base, res.hankSize || 0) : 'base unknown'}{res.sizeAssumed ? ' (size assumed)' : ''} · {res.colorways?.length ? `split across ${res.colorways.map((c) => c.name).join(', ')}` : 'counts toward the base only'}</span>
                                         : res.kind === 'oneoff' ? <span className="text-teal-700">→ Studio one-off (Improv / Seconds): counted in On hand, never planned for dyeing</span>
                                         : res.kind === 'kit' ? <span className="text-teal-700">→ Kit: {res.kitName}</span>
                                         : res.kind === 'colorway' ? <span className={ok ? 'text-teal-700' : 'text-amber-700'}>→ {res.colorway} · {res.base ? comboLabel(res.base, res.hankSize || 0) : 'base unknown'}{res.sizeAssumed ? ' (size assumed)' : ''}</span>
                                         : <span className="text-amber-700">Not matched</span>}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    <select value={kind} onChange={(e) => set(r.key, { kind: (e.target.value || undefined) as any, recipeId: undefined, kitId: undefined })} className="border border-gray-300 rounded px-2 py-1 text-sm">
+                                    <select value={kind} onChange={(e) => set(r.key, { kind: (e.target.value || undefined) as any, recipeId: undefined, kitId: undefined, recipeIds: undefined })} className="border border-gray-300 rounded px-2 py-1 text-sm">
                                         <option value="">Type: Auto</option>
                                         <option value="colorway">Colorway</option>
                                         <option value="kit">Kit / bundle</option>
+                                        <option value="mixed">Base only (mixed colors)</option>
                                         <option value="oneoff">Studio one-off (Improv / Seconds)</option>
                                         <option value="ignore">Ignore (not yarn)</option>
                                     </select>
@@ -544,6 +547,23 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                             <option value="">Choose colorway…</option>
                                             {sortedRecipes.map((x) => <option key={x.id} value={x.id}>{x.name}{x.retired ? ' (retired)' : ''}</option>)}
                                         </select>
+                                    )}
+                                    {kind === 'mixed' && (
+                                        <>
+                                            {(m.recipeIds || []).map((id) => {
+                                                const rec = recipes.find((x) => Number(x.id) === Number(id));
+                                                return (
+                                                    <span key={id} className="inline-flex items-center gap-1 bg-teal-50 text-teal-800 rounded px-2 py-1 text-sm">
+                                                        {rec?.name || 'Deleted colorway'}
+                                                        <button onClick={() => set(r.key, { recipeIds: (m.recipeIds || []).filter((x) => x !== id) })} className="text-teal-600 hover:text-teal-900" aria-label={`Remove ${rec?.name || 'colorway'}`}>✕</button>
+                                                    </span>
+                                                );
+                                            })}
+                                            <select value="" onChange={(e) => e.target.value && set(r.key, { recipeIds: [...(m.recipeIds || []), Number(e.target.value)] })} className="border border-gray-300 rounded px-2 py-1 text-sm max-w-[14rem]" title="Optional: spread these sales evenly across colorways">
+                                                <option value="">{(m.recipeIds || []).length ? 'Add another colorway…' : 'Split across colorways (optional)…'}</option>
+                                                {sortedRecipes.filter((x) => !(m.recipeIds || []).includes(Number(x.id))).map((x) => <option key={x.id} value={x.id}>{x.name}{x.retired ? ' (retired)' : ''}</option>)}
+                                            </select>
+                                        </>
                                     )}
                                     {kind === 'kit' && (
                                         <select value={m.kitId ?? ''} onChange={(e) => set(r.key, { kitId: e.target.value ? Number(e.target.value) : undefined })} className="border border-gray-300 rounded px-2 py-1 text-sm max-w-[14rem]">
