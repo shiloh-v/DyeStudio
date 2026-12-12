@@ -8,6 +8,7 @@ import { yarnBaseRef } from '../lib/yarnMatch';
 import { isLowStock as isItemLowStock, lowStockLabel, DYE_LOW_STOCK_GRAMS, toGrams } from '../lib/lowStock';
 import type { InventoryItem } from '../types';
 import { demandSummary } from '../lib/demandSummary';
+import { yarnOrderLabel } from '../lib/demand';
 import { ReceiveShipment } from './ReceiveShipment';
 import { arrivalLabel, clearOnOrder, needsOrder, onOrderDate, onOrderQty, receiveAll } from '../lib/onOrder';
 import { DateUtils } from '../lib/dates';
@@ -410,7 +411,7 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
                 <button onClick={() => setActiveTab('plan')} className="w-full text-left bg-teal-50 border-l-4 border-teal-500 p-4 rounded hover:bg-teal-100">
                     <p className="font-semibold text-teal-800">🧶 Yarn to order, based on Shopify demand{yarnOrder.cost > 0 ? ` (≈ $${Math.round(yarnOrder.cost)})` : ''}</p>
                     <p className="text-sm text-teal-800 mt-1">
-                        {yarnOrder.rows.map((r) => `${r.base} ${r.hankSize}g × ${r.packs} pack${r.packs === 1 ? '' : 's'}`).join(' · ')}
+                        {yarnOrder.rows.map((r) => `${yarnOrderLabel(r)} × ${r.packs} pack${r.packs === 1 ? '' : 's'}`).join(' · ')}
                     </p>
                     <p className="text-xs text-teal-700 mt-1 underline">See the breakdown on Dye → Plan →</p>
                 </button>
