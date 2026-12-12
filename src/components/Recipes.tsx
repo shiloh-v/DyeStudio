@@ -852,12 +852,12 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
             const status = (s: Suggestion) => s.soldOut ? 'sold out'
                 : Number.isFinite(s.weeksLeft) ? `${s.weeksLeft.toFixed(1)} wk`
                 : s.belowMin ? `under min ${s.belowMin}` : 'low';
-            const tone = (s: Suggestion) => s.soldOut || s.weeksLeft < 2 ? 'text-red-700'
+            const tone = (s: Suggestion) => s.soldOut || s.weeksLeft < 2 ? 'text-red-600'
                 : Number.isFinite(s.weeksLeft) ? 'text-amber-700' : 'text-gray-600';
             const tip = (s: Suggestion) => `${comboLabel(s.base!, s.hankSize!)}: ${s.onHand} on hand${s.coming ? `, ${s.coming} coming` : ''}`
                 + `${s.perWeek > 0 ? `, ${s.perWeek.toFixed(1)} sold/wk` : ''} → dye ${s.suggest} (Dye → Plan)`;
             return (
-                <div className="-mt-1 mb-3 rounded bg-amber-50/60 border border-amber-100 px-2 py-1 text-xs" title={rows.map(tip).join('\n')}>
+                <div className="-mt-1 mb-3 rounded bg-amber-50 border border-amber-200 px-2 py-1 text-xs" title={rows.map(tip).join('\n')}>
                     <p className="font-medium text-gray-700">🧪 Dye soon</p>
                     {shown.map((s) => (
                         <div key={s.key} className="flex justify-between gap-2">
