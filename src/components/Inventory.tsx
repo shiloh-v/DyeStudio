@@ -9,6 +9,8 @@ import { isLowStock as isItemLowStock, lowStockLabel, DYE_LOW_STOCK_GRAMS, toGra
 import type { InventoryItem } from '../types';
 import { demandSummary } from '../lib/demandSummary';
 import { ReceiveShipment } from './ReceiveShipment';
+import { arrivalLabel, clearOnOrder, needsOrder, onOrderDate, onOrderQty, receiveAll } from '../lib/onOrder';
+import { DateUtils } from '../lib/dates';
 
 // Grams per unit, for converting on-hand amounts between units.
 const UNIT_TO_GRAM: Record<string, number> = { g: 1, oz: 28.3495, lb: 453.592, kg: 1000, ml: 1, L: 1000, tsp: 5, tbsp: 15 };
@@ -97,6 +99,8 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
         color: '',
         image: '',
         notes: '',
+        onOrder: '',
+        onOrderDate: '',
         // Yarn base specific fields
         myYarnName: '',
         fiberContent: '',
@@ -160,6 +164,8 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
             color: '',
             image: '',
             notes: '',
+            onOrder: '',
+            onOrderDate: '',
             myYarnName: '',
             fiberContent: '',
             yardage: '',
@@ -313,6 +319,14 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
         saveInventory(inventory.map(i => (i.id === id ? { ...i, quantity: qty, ...(unit ? { unit } : {}) } : i)));
     };
 
+    // Incoming stock: it arrived (add to quantity) or it isn't coming (clear).
+    const today = DateUtils.getTodayEST();
+    const receiveOrder = (id) => saveInventory(inventory.map((i) => (i.id === id ? receiveAll(i) : i)));
+    const cancelOrder = async (item) => {
+        if (!(await confirmDialog({ title: 'Clear on order?', message: `Take ${item.name} off order without adding anything to Inventory? It will show up on the order lists again if you still need it.`, confirmText: 'Clear' }))) return;
+        saveInventory(inventory.map((i) => (i.id === item.id ? clearOnOrder(i) : i)));
+    };
+
     // Update purchase price / ounces and recompute dye cost-per-gram in one pass.
     const updatePurchase = (patch) => {
         setFormData((prev) => {
@@ -352,7 +366,9 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
             return String(aName || '').localeCompare(String(bName || ''));
         });
 
-    const lowStockItems = inventory.filter(isItemLowStock);
+    // Low items already on order don't need a warning.
+    const lowStockItems = inventory.filter(needsOrder);
+    const lowOnOrder = inventory.filter((i) => isItemLowStock(i) && !needsOrder(i));
 
     return (
         <div className="space-y-6">
@@ -393,6 +409,7 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
             {lowStockItems.length > 0 && !showForm && (
                 <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded">
                     <p className="font-semibold text-red-800">⚠️ {lowStockItems.length} item(s) running low!</p>
+                    {lowOnOrder.length > 0 && <p className="text-sm text-red-700 mt-1">{lowOnOrder.length} more low but already on order.</p>}
                 </div>
             )}
 
@@ -852,6 +869,33 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
                         </div>
 
                         <div className="grid md:grid-cols-2 gap-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                    On order{formData.category === 'dye' ? ' (g)' : formData.unit ? ` (${formData.unit})` : ''}
+                                </label>
+                                <input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={formData.onOrder ?? ''}
+                                    onChange={(e) => setFormData({ ...formData, onOrder: e.target.value })}
+                                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500"
+                                    placeholder="Ordered, not here yet"
+                                />
+                                <p className="text-xs text-gray-500 mt-1">Order lists count this as coming, so they don't ask for it again.</p>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">Expected arrival</label>
+                                <input
+                                    type="date"
+                                    value={formData.onOrderDate ? String(formData.onOrderDate).slice(0, 10) : ''}
+                                    onChange={(e) => setFormData({ ...formData, onOrderDate: e.target.value })}
+                                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="grid md:grid-cols-2 gap-4">
                             {formData.category === 'dye' ? (
                                 <>
                                     <div>
@@ -1018,8 +1062,10 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
                         <tbody className="divide-y divide-gray-200">
                             {filteredInventory.map(item => {
                                 const isLowStock = isItemLowStock(item);
+                                const warn = needsOrder(item);
+                                const coming = onOrderQty(item);
                                 return (
-                                    <tr key={item.id} className={isLowStock ? 'bg-red-50' : 'hover:bg-gray-50'}>
+                                    <tr key={item.id} className={warn ? 'bg-red-50' : 'hover:bg-gray-50'}>
                                         <td className="px-3 sm:px-6 py-4">
                                             <div className="flex items-center gap-2">
                                                 {item.category === 'dye' && item.color && (
@@ -1073,9 +1119,19 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
                                         <td className="hidden sm:table-cell px-6 py-4 text-sm capitalize">{item.category}</td>
                                         <td className="px-3 sm:px-6 py-4">
                                             <QuantityCell item={item} isLowStock={isLowStock} onAdjust={adjustQuantity} onCommit={commitQuantity} />
-                                            {isLowStock && (
+                                            {warn && (
                                                 <div className="text-xs text-red-600 mt-1">
                                                     ⚠️ Below {lowStockLabel(item)}
+                                                </div>
+                                            )}
+                                            {coming > 0 && (
+                                                <div className="text-xs mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                    <span className="bg-blue-50 text-blue-800 rounded px-1.5 py-0.5 whitespace-nowrap">
+                                                        📦 {Number(coming.toFixed(2))} {item.category === 'dye' ? 'g' : item.unit || ''} on order
+                                                        {onOrderDate(item) && ` · ${arrivalLabel(onOrderDate(item), today)}`}
+                                                    </span>
+                                                    <button type="button" onClick={() => receiveOrder(item.id)} className="text-teal-700 hover:text-teal-900 bg-transparent font-medium" title="It arrived: add it to the quantity on hand">✓ Received</button>
+                                                    <button type="button" onClick={() => cancelOrder(item)} className="text-gray-400 hover:text-red-600 bg-transparent" title="Not coming: clear without adding to Inventory" aria-label="Clear on order">✕</button>
                                                 </div>
                                             )}
                                         </td>

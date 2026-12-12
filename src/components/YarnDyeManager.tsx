@@ -498,6 +498,7 @@ export function YarnDyeManager() {
                         kits={kits}
                         settings={settings}
                         inventory={inventory}
+                        saveInventory={saveInventory}
                         dyeSessions={dyeSessions}
                         saveDyeSessions={saveDyeSessions}
                         gradients={gradients}

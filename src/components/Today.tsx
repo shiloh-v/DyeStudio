@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { DateUtils, byPlannedDate } from '../lib/dates';
 import { isStocked, isSessionFinished, isLoss } from '../lib/batches';
-import { isLowStock } from '../lib/lowStock';
+import { needsOrder } from '../lib/onOrder';
 import { demandSummary, periodStats } from '../lib/demandSummary';
 import { byColorway, isResolved, normText, resolveName, windowUnits } from '../lib/demand';
 import { isCountable } from '../lib/shopify';
@@ -106,7 +106,8 @@ export function Today({ recipes, inventory, batches, sales, kits, settings, dyeS
         });
     }
 
-    const lowSupplies = inventory.filter(isLowStock);
+    // Low items already on order don't need another nudge.
+    const lowSupplies = inventory.filter(needsOrder);
     if (lowSupplies.length) actions.push({ icon: '⚠️', text: `${plural(lowSupplies.length, 'supply', 'supplies')} running low`, sub: lowSupplies.map((i) => i.name).join(', '), tab: 'inventory', urgent: true });
 
     // Shopify data health

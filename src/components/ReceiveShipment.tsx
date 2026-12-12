@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { toast } from '../lib/toast';
 import type { InventoryItem } from '../types';
 import { toGrams } from '../lib/lowStock';
+import { onOrderQty, receiveInto } from '../lib/onOrder';
 
 
 // Yarn first (what shipments usually are), then everything else.
@@ -57,13 +58,10 @@ export function ReceiveShipment({ inventory, saveInventory, onClose }) {
     const save = async () => {
         if (adds.size === 0) return;
         setSaving(true);
+        // Added to what's on hand, and taken off what's on order.
         const next = (inventory as InventoryItem[]).map((i) => {
             const add = adds.get(String(i.id));
-            if (!add) return i;
-            if (i.category === 'dye') {
-                return { ...i, quantity: Number((toGrams(i.quantity, i.unit || 'g') + add).toFixed(1)), unit: 'g' };
-            }
-            return { ...i, quantity: Number(((parseFloat(String(i.quantity)) || 0) + add).toFixed(2)) };
+            return add ? receiveInto(i, add) : i;
         });
         const ok = await saveInventory(next);
         setSaving(false);
@@ -84,7 +82,7 @@ export function ReceiveShipment({ inventory, saveInventory, onClose }) {
                 </div>
                 <div className="p-4 sm:p-6 space-y-4">
                     <p className="text-sm text-gray-600">
-                        Pick each item that arrived and how many. The amount is <strong>added</strong> to what you already have.
+                        Pick each item that arrived and how many. The amount is <strong>added</strong> to what you already have, and taken off what's on order.
                         New yarn bases or sizes need to be created with + Add Item first.
                     </p>
 
@@ -124,6 +122,7 @@ export function ReceiveShipment({ inventory, saveInventory, onClose }) {
                                     </div>
                                     {cur && (
                                         <p className="text-xs text-gray-600">
+                                            {onOrderQty(item) > 0 && <>📦 {Number(onOrderQty(item).toFixed(2))} {cur.unit} on order · </>}
                                             On hand {cur.amount} {cur.unit}
                                             {total > 0 && <> → <strong className="text-teal-700">{Number((cur.amount + total).toFixed(2))} {cur.unit}</strong></>}
                                         </p>

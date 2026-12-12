@@ -9,6 +9,7 @@ import { scaleIngredients } from './dyeScale';
 import { liveRecipe } from './recipeMatch';
 import { findDyeItem } from './dyeMatch';
 import { toGrams, DYE_LOW_STOCK_GRAMS } from './lowStock';
+import { onOrderDate, onOrderQty } from './onOrder';
 
 // Recipe amount → grams of dye powder (stock solution: 1% → ml ÷ 100).
 export function gramsFromAmount(amount: any, unit: string): number {
@@ -136,8 +137,11 @@ export interface DyeOrderRow {
     supplier: string;
     needed: number;     // grams the plan's batches use
     available: number;  // grams on hand after unfinished sessions take theirs (can be negative)
-    short: number;      // grams the plan can't cover
-    toOrder: number;    // whole grams to buy: the shortfall + back up to the low-stock line
+    short: number;      // grams the plan can't cover from what's on hand
+    onOrder: number;    // grams ordered, not here yet
+    arrives: string;    // expected arrival of that order (YYYY-MM-DD or '')
+    itemId: string | number; // the Inventory dye
+    toOrder: number;    // whole grams to buy: the shortfall + back up to the low-stock line, minus what's on order
     jars: number | null;     // jars of the size last bought (null when no jar size is set)
     jarOz: number | null;    // that jar's size in ounces
     price: number | null;    // estimated cost (null when the dye has no price)
@@ -213,9 +217,11 @@ export function planDyeNeeds(batches: any[][], recipes: any[], inventory: any[],
 
     const order: DyeOrderRow[] = [...stock.values()].filter((e) => e.needed > 0).map((e) => {
         const short = Math.max(0, e.needed - Math.max(0, e.start));
-        const toOrder = Math.max(0, Math.ceil(DYE_LOW_STOCK_GRAMS - e.left - 1e-6));
+        const onOrder = onOrderQty(e.item);
+        const toOrder = Math.max(0, Math.ceil(DYE_LOW_STOCK_GRAMS - e.left - onOrder - 1e-6));
         return { name: e.item.name, supplier: e.item.supplier || '', needed: Number(e.needed.toFixed(2)),
-            available: Number(e.start.toFixed(2)), short: Number(short.toFixed(2)), toOrder, ...priceDyeOrder(e.item, toOrder) };
+            available: Number(e.start.toFixed(2)), short: Number(short.toFixed(2)),
+            onOrder, arrives: onOrderDate(e.item), itemId: e.item.id, toOrder, ...priceDyeOrder(e.item, toOrder) };
     }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     return { batches: checks, order };
 }
