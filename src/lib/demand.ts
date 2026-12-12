@@ -1007,10 +1007,13 @@ export function assignBatches(
         if (!c.needBased) return coverage(c, combos) > 0;
         // A stock-floor color takes whichever of its short sizes the batch
         // dyes (the rest wait for a later turn).
+        // Only a size it's actually short on counts (not one it merely sells).
         if (c.restock) return [...c.weights.keys()].some((k) => {
             if (!combos.includes(k)) return false;
             const h = Number(k.split('||')[1]) || 1;
-            return !o.canPair || o.canPair(combos, k, Math.floor((c.weights.get(k) || 0) / 1000 / h), panGramsFor(c), c.colorway, strict);
+            const qty = Math.floor((c.weights.get(k) || 0) / 1000 / h);
+            if (qty <= 0) return false;
+            return !o.canPair || o.canPair(combos, k, qty, panGramsFor(c), c.colorway, strict);
         });
         const k = top(c)!;
         if (!combos.includes(k)) return false;
@@ -1038,7 +1041,7 @@ export function assignBatches(
     // up to MAX_COMBOS_PER_BATCH: whichever let the most of the pool join.
     // `anyCombo`: take colors that don't sell in the batch's combos too (they
     // get dyed on them), keeping the combos as they are.
-    const fillSlot = (s: BatchSlot, pool: BatchCandidate[], anyCombo = false, must?: BatchCandidate) => {
+    const fillSlot = (s: BatchSlot, pool: BatchCandidate[], anyCombo = false, must?: BatchCandidate, reserve?: { pool: BatchCandidate[]; n: number }) => {
         const room = s.cap - used(s);
         if (room <= 0) return [];
         const pick = (combos: string[]) => {
@@ -1085,8 +1088,11 @@ export function assignBatches(
             // a color with 5 fulls in stock: its pair needs 6+ fulls).
             const left = Math.max(0, room - got.length);
             const fillUp = left && o.fillable ? Math.min(left, o.fillable(combos)) : 0;
+            // The racks held for stock-floor colors (RESERVED_STOCK_RACKS)
+            // only help if the combos dye a size those colors are short on.
+            const reserved = reserve?.n ? Math.min(reserve.n, reserve.pool.filter((c) => fits(c, combos, true)).length) : 0;
             const score = (ok ? 1e6 : 0) + got.reduce((t, c) => t + coverage(c, combos), 0) - 0.6 * overOnly
-                + FILLABLE_RACK_WEIGHT * fillUp
+                + FILLABLE_RACK_WEIGHT * fillUp + reserved
                 + shelfBonus(add, got)
                 + add.reduce((t, k) => t + prior(k), 0) * 1e-4 - add.length * 1e-6;
             if (!best || score > best.score + 1e-9) best = { combos, got, score };
@@ -1105,8 +1111,8 @@ export function assignBatches(
     // Place `pool` in the batch; `lead` (if any) must make it, else it's
     // reported (no combos can make a full pair for it — e.g. every size it
     // needs is near the top of its restock range) rather than looping.
-    const place = (s: BatchSlot, pool: BatchCandidate[], lead?: BatchCandidate) => {
-        const got = fillSlot(s, pool, false, lead);
+    const place = (s: BatchSlot, pool: BatchCandidate[], lead?: BatchCandidate, reserve?: { pool: BatchCandidate[]; n: number }) => {
+        const got = fillSlot(s, pool, false, lead, reserve);
         if (lead && !got.includes(lead)) { blocked.push(lead.colorway); return [...got, lead]; }
         return got;
     };
@@ -1123,7 +1129,7 @@ export function assignBatches(
         if (rest.length) {
             const hold = Math.min(RESERVED_STOCK_RACKS, stockUp.length);
             s.cap -= hold;
-            const got = place(s, rest, s.labs.length ? undefined : rest[0]);
+            const got = place(s, rest, s.labs.length ? undefined : rest[0], { pool: stockUp, n: hold });
             s.cap += hold;
             rest = rest.filter((c) => !got.includes(c));
         }
