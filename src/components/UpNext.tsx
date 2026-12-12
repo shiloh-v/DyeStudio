@@ -253,21 +253,21 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
     // Prominent, always-visible notes box. Placed right under the action buttons
     // for every pan type so you actually see (and use) it on dye day.
     const notesBox = (indices) => (
-        <div className="bg-amber-50 border-2 border-amber-300 rounded-lg p-4 mt-4">
-            <h4 className="font-semibold text-amber-900 mb-2">📝 Dye-Day Notes{indices.length > 1 ? ' (applies to both pans)' : ''}</h4>
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-lg p-3 mt-4">
+            <h4 className="font-semibold text-amber-900 mb-2 flex flex-wrap items-baseline gap-x-2">
+                <span>📝 Dye-Day Notes{indices.length > 1 ? ' (both pans)' : ''}</span>
+                <span className="text-xs font-normal text-amber-700">
+                    {isFinished ? 'Saved to this batch in Pipeline.' : 'Goes to the batch in Pipeline when you finish.'}
+                </span>
+            </h4>
             <DraftTextarea
                 key={`${selectedSessionId}:${indices.join(',')}`}
                 value={noteValueFor(indices)}
                 onSave={(text) => updatePanNotes(indices, text)}
                 className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-amber-500 resize-y bg-white"
-                rows={3}
+                rows={2}
                 placeholder="Anything you changed or noticed — dye tweaks, technique, results vs. expected, what to do differently next time."
             />
-            <p className="text-xs text-amber-700 mt-2">
-                {isFinished
-                    ? '💡 Saved to this batch in Pipeline.'
-                    : '💡 Flows through to the batch in Pipeline when you finish the session.'}
-            </p>
         </div>
     );
 
@@ -1258,132 +1258,137 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                                         )}
                                     </div>
                                 )}
-                                <div className="mb-4">
-                                    <div className="flex justify-between items-start gap-4 mb-4">
-                                        <div className="flex gap-4 items-start flex-1">
-                                            <div className="flex-1">
-                                                <h3 className="text-2xl font-bold text-gray-900 mb-1">
-                                                    {phase === 'speckle' ? '✨' : '🎨'} {currentColorName(currentPan, recipes, colorSketches)}
-                                                </h3>
-                                                <p className="text-teal-700 font-medium mb-2">
-                                                    {isMultiPan
-                                                        ? `Pans ${groupLabel(currentGroup)} — same color, side by side • ${groupPans.map(p => `${p.totalWeight}g`).join(' + ')}`
-                                                        : `Pan #${currentPanIndex + 1} • ${currentPan.totalWeight}g total`}
-                                                </p>
-                                                {currentRecipe?.colorType && (
-                                                    <p className="text-sm text-gray-700">
-                                                        <span className="font-medium">Color Type:</span> <span className="capitalize">{currentRecipe.colorType}</span>
-                                                    </p>
-                                                )}
+                                {/* Dye-day layout: on a tablet the photos + yarns sit beside the
+                                    scaled dye amounts, with the big buttons and notes right under
+                                    them, so one screen holds everything (no scrolling with wet gloves).
+                                    On a phone the two columns stack. */}
+                                <div className="mb-3">
+                                    <h3 className="text-2xl font-bold text-gray-900 leading-tight">
+                                        {phase === 'speckle' ? '✨' : '🎨'} {currentColorName(currentPan, recipes, colorSketches)}
+                                    </h3>
+                                    <p className="text-teal-700 font-medium">
+                                        {isMultiPan
+                                            ? `Pans ${groupLabel(currentGroup)} — same color, side by side • ${groupPans.map(p => `${p.totalWeight}g`).join(' + ')}`
+                                            : `Pan #${currentPanIndex + 1} • ${currentPan.totalWeight}g total`}
+                                        {currentRecipe?.colorType && (
+                                            <span className="text-sm text-gray-700 font-normal"> · <span className="capitalize">{currentRecipe.colorType}</span></span>
+                                        )}
+                                    </p>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                                    {/* Left: photos + what goes in the pan(s) */}
+                                    <div className="min-w-0">
+                                        {/* Every photo, starting with the dye-day pick (Dry Skeins on this pan's base + size, ...) */}
+                                        <PanPhotos
+                                            compact
+                                            photos={dyePhotosFirst(
+                                                photosOf(panSource(currentPan, recipes, colorSketches)),
+                                                [...(currentPan.yarns || []), ...(currentPan.kitYarns || [])],
+                                                b => canonicalYarnRef(b, _yarnCatalog),
+                                            )}
+                                            alt={currentColorName(currentPan, recipes, colorSketches)}
+                                        />
+                                        {/* Only recipes have labeled photos (Color Lab sketches have one) */}
+                                        {currentPan.type !== 'colorLab' && currentPan.recipeId && currentRecipe && (
+                                            <MissingPhotos missing={missingPhotos(
+                                                photosOf(currentRecipe), settings, 'dyeDay', {
+                                                    yarns: currentPan.yarns || [],
+                                                    canonical: b => canonicalYarnRef(b, _yarnCatalog),
+                                                    colorType: currentRecipe.colorType,
+                                                },
+                                            )} />
+                                        )}
+
+                                        {/* Yarns in Pan(s) */}
+                                        <div className="bg-white rounded-lg p-3">
+                                            <h4 className="font-semibold text-gray-900 mb-2">{isMultiPan ? 'Yarns in These Pans' : 'Yarns in This Pan'}</h4>
+                                            <div className="space-y-2">
+                                                {groupPans.map((p, gi) => (
+                                                    <div key={gi}>
+                                                        {isMultiPan && (
+                                                            <div className="text-sm font-semibold text-gray-600 mb-1">
+                                                                Pan #{groupIndices[gi] + 1} • {p.totalWeight}g
+                                                            </div>
+                                                        )}
+                                                        <div className="space-y-1">
+                                                            {(p.yarns || []).map((yarn, idx) => (
+                                                                <div key={idx} className="flex justify-between items-center gap-2 px-3 py-2 bg-teal-50 rounded border-l-4 border-teal-500">
+                                                                    <span className="font-medium">
+                                                                        {yarn.quantity}x {yarn.base} ({yarn.hankSize}g)
+                                                                    </span>
+                                                                    <span className="text-teal-700 font-semibold whitespace-nowrap">
+                                                                        {yarn.quantity * parseFloat(yarn.hankSize)}g
+                                                                    </span>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                ))}
                                             </div>
                                         </div>
                                     </div>
 
-                                    {/* Every photo, starting with the dye-day pick (Dry Skeins on this pan's base + size, ...) */}
-                                    <PanPhotos
-                                        photos={dyePhotosFirst(
-                                            photosOf(panSource(currentPan, recipes, colorSketches)),
-                                            [...(currentPan.yarns || []), ...(currentPan.kitYarns || [])],
-                                            b => canonicalYarnRef(b, _yarnCatalog),
+                                    {/* Right: the scaled dye amounts — the thing you read most while dyeing */}
+                                    <div className="min-w-0">
+                                        {(currentRecipe || currentColorSketch) ? (
+                                            <div className="bg-white rounded-lg p-3">
+                                                <h4 className="font-semibold text-gray-900 mb-2">
+                                                    {currentColorSketch
+                                                        ? <>🧪 Color Lab: {currentColorSketch.colorId}{currentColorSketch.customName ? ' - ' + currentColorSketch.customName : ''}</>
+                                                        : <>Recipe: {currentRecipe.name}</>}
+                                                    {phase === 'base' && <span className="text-blue-700"> — base dyes only</span>}
+                                                    {phase === 'speckle' && <span className="text-fuchsia-700"> — speckle powder only</span>}
+                                                </h4>
+                                                {!isMultiPan ? (
+                                                    <>
+                                                        <p className="text-sm text-gray-500 mb-2">
+                                                            Scaled from {currentColorSketch ? currentColorSketch.yarnWeight : currentRecipe.yarnWeight}g to {currentPan.totalWeight}g
+                                                        </p>
+                                                        <ScaledAmounts recipe={currentRecipe} colorSketch={currentColorSketch} weight={currentPan.totalWeight} part={phase === 'all' ? null : phase} />
+                                                    </>
+                                                ) : uniformWeight != null ? (
+                                                    <>
+                                                        <p className="text-sm text-amber-700 font-medium mb-2">
+                                                            ⚠️ Mix this for EACH pan separately — {groupPans.length} pans, {uniformWeight}g each.
+                                                        </p>
+                                                        <ScaledAmounts recipe={currentRecipe} colorSketch={currentColorSketch} weight={uniformWeight} part={phase === 'all' ? null : phase} />
+                                                    </>
+                                                ) : (
+                                                    <div className="space-y-3">
+                                                        <p className="text-sm text-amber-700 font-medium">
+                                                            ⚠️ Dye each pan separately — amounts differ by weight:
+                                                        </p>
+                                                        {groupPans.map((p, gi) => (
+                                                            <div key={gi}>
+                                                                <div className="font-semibold text-gray-700 mb-1">
+                                                                    Pan #{groupIndices[gi] + 1} — {p.totalWeight}g
+                                                                </div>
+                                                                <ScaledAmounts recipe={currentRecipe} colorSketch={currentColorSketch} weight={parseFloat(p.totalWeight) || 0} part={phase === 'all' ? null : phase} />
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <div className="bg-yellow-50 border-l-4 border-yellow-500 p-4 rounded">
+                                                <p className="text-yellow-800">
+                                                    ⚠️ No recipe linked to this pan. Ingredients need to be calculated manually.
+                                                </p>
+                                            </div>
                                         )}
-                                        alt={currentColorName(currentPan, recipes, colorSketches)}
-                                    />
-                                    {/* Only recipes have labeled photos (Color Lab sketches have one) */}
-                                    {currentPan.type !== 'colorLab' && currentPan.recipeId && currentRecipe && (
-                                        <MissingPhotos missing={missingPhotos(
-                                            photosOf(currentRecipe), settings, 'dyeDay', {
-                                                yarns: currentPan.yarns || [],
-                                                canonical: b => canonicalYarnRef(b, _yarnCatalog),
-                                                colorType: currentRecipe.colorType,
-                                            },
-                                        )} />
-                                    )}
+                                    </div>
+                                </div>
 
+                                <div className="mt-4">
                                     {panNav()}
                                 </div>
 
                                 {notesBox(groupIndices)}
 
-                                {/* Recipe & Scaled Ingredients (scaled dye amounts — the
-                                    primary thing while dyeing, kept right under the nav) */}
-                                {(currentRecipe || currentColorSketch) ? (
-                                    <div className="bg-white rounded-lg p-4">
-                                        <h4 className="font-semibold text-gray-900 mb-3">
-                                            {currentColorSketch
-                                                ? <>🧪 Color Lab: {currentColorSketch.colorId}{currentColorSketch.customName ? ' - ' + currentColorSketch.customName : ''}</>
-                                                : <>Recipe: {currentRecipe.name}</>}
-                                            {phase === 'base' && <span className="text-blue-700"> — base dyes only</span>}
-                                            {phase === 'speckle' && <span className="text-fuchsia-700"> — speckle powder only</span>}
-                                        </h4>
-                                        {!isMultiPan ? (
-                                            <>
-                                                <p className="text-sm text-gray-500 mb-2">
-                                                    Scaled from {currentColorSketch ? currentColorSketch.yarnWeight : currentRecipe.yarnWeight}g to {currentPan.totalWeight}g
-                                                </p>
-                                                <ScaledAmounts recipe={currentRecipe} colorSketch={currentColorSketch} weight={currentPan.totalWeight} part={phase === 'all' ? null : phase} />
-                                            </>
-                                        ) : uniformWeight != null ? (
-                                            <>
-                                                <p className="text-sm text-amber-700 font-medium mb-2">
-                                                    ⚠️ Mix this amount for EACH pan separately — {groupPans.length} pans, {uniformWeight}g each.
-                                                </p>
-                                                <ScaledAmounts recipe={currentRecipe} colorSketch={currentColorSketch} weight={uniformWeight} part={phase === 'all' ? null : phase} />
-                                            </>
-                                        ) : (
-                                            <div className="space-y-4">
-                                                <p className="text-sm text-amber-700 font-medium">
-                                                    ⚠️ Dye each pan separately — amounts differ by weight:
-                                                </p>
-                                                {groupPans.map((p, gi) => (
-                                                    <div key={gi}>
-                                                        <div className="font-semibold text-gray-700 mb-2">
-                                                            Pan #{groupIndices[gi] + 1} — {p.totalWeight}g
-                                                        </div>
-                                                        <ScaledAmounts recipe={currentRecipe} colorSketch={currentColorSketch} weight={parseFloat(p.totalWeight) || 0} part={phase === 'all' ? null : phase} />
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="bg-yellow-50 border-l-4 border-yellow-500 p-4 rounded">
-                                        <p className="text-yellow-800">
-                                            ⚠️ No recipe linked to this pan. Ingredients need to be calculated manually.
-                                        </p>
-                                    </div>
-                                )}
-
-                                {/* Yarns in Pan(s) */}
-                                <div className="bg-white rounded-lg p-4 mb-4 mt-4">
-                                    <h4 className="font-semibold text-gray-900 mb-3">{isMultiPan ? 'Yarns in These Pans:' : 'Yarns in This Pan:'}</h4>
-                                    <div className="space-y-3">
-                                        {groupPans.map((p, gi) => (
-                                            <div key={gi}>
-                                                {isMultiPan && (
-                                                    <div className="text-sm font-semibold text-gray-600 mb-1">
-                                                        Pan #{groupIndices[gi] + 1} • {p.totalWeight}g
-                                                    </div>
-                                                )}
-                                                <div className="space-y-2">
-                                                    {(p.yarns || []).map((yarn, idx) => (
-                                                        <div key={idx} className="flex justify-between items-center p-3 bg-teal-50 rounded border-l-4 border-teal-500">
-                                                            <span className="font-medium">
-                                                                {yarn.quantity}x {yarn.base} ({yarn.hankSize}g each)
-                                                            </span>
-                                                            <span className="text-teal-700 font-semibold">
-                                                                {yarn.quantity * parseFloat(yarn.hankSize)}g total
-                                                            </span>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-
                                 {/* Instructions */}
                                 {currentRecipe?.instructions && (
-                                    <div className="bg-white rounded-lg p-4 mb-4">
+                                    <div className="bg-white rounded-lg p-4 mt-4 mb-4">
                                         <h4 className="font-semibold text-gray-900 mb-2">Instructions:</h4>
                                         <p className="text-gray-700 whitespace-pre-line">{currentRecipe.instructions}</p>
                                     </div>

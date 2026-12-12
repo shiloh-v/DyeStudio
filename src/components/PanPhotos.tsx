@@ -14,12 +14,14 @@ const showLabel = (p: Photo) => p.label && p.label !== 'Photo';
 
 // Swipeable strip of all the color's photos for the dyeing screen.
 // Tap a photo to open it full screen, then swipe (or use arrows/keys) through the rest.
-export function PanPhotos({ photos, alt }: { photos: Photo[]; alt?: string }) {
+// `compact` gives shorter thumbnails, for the dye-day screen where photos share
+// the screen with the dye amounts.
+export function PanPhotos({ photos, alt, compact = false }: { photos: Photo[]; alt?: string; compact?: boolean }) {
     const [openAt, setOpenAt] = useState<number | null>(null);
     if (photos.length === 0) return null;
 
     return (
-        <div className="mb-4">
+        <div className={compact ? 'mb-3' : 'mb-4'}>
             <div className="flex gap-2 overflow-x-auto snap-x snap-mandatory pb-2 -mx-1 px-1" style={{ WebkitOverflowScrolling: 'touch' }}>
                 {photos.map((p, i) => (
                     <button
@@ -32,7 +34,7 @@ export function PanPhotos({ photos, alt }: { photos: Photo[]; alt?: string }) {
                             src={p.data}
                             alt={p.label || alt}
                             className="rounded-lg border-2 border-teal-300 shadow-md"
-                            style={{ height: '200px', width: 'auto', maxWidth: '300px', objectFit: 'contain' }}
+                            style={{ height: compact ? '150px' : '200px', width: 'auto', maxWidth: compact ? '220px' : '300px', objectFit: 'contain' }}
                         />
                         <p className="text-xs text-gray-600 mt-1 text-center truncate" style={{ maxWidth: '150px', margin: '4px auto 0' }}>
                             {showLabel(p) ? p.label + (p.base ? ` · ${p.base}` : '') + (p.size ? ` ${p.size}g` : '') : `Photo ${i + 1}`}
@@ -40,7 +42,7 @@ export function PanPhotos({ photos, alt }: { photos: Photo[]; alt?: string }) {
                     </button>
                 ))}
             </div>
-            {photos.length > 1 && (
+            {photos.length > 1 && !compact && (
                 <p className="text-xs text-gray-500">{photos.length} photos — swipe to see them all, tap to enlarge</p>
             )}
             {openAt !== null && <PhotoViewer photos={photos} start={openAt} alt={alt} onClose={() => setOpenAt(null)} />}
