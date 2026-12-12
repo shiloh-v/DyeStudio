@@ -4,13 +4,16 @@
 // which summed every batch ever stocked and never subtracted sales.
 
 import type { DemandSummary } from './demandSummary';
-import { byBase, byCombo, comboKey, daysAgo, normText, resolveName, windowUnits, SOLD_OUT_MIN_YEAR_UNITS, type Unit } from './demand';
+import { byBase, byCombo, comboKey, daysAgo, isOneOffName, normText, resolveName, windowUnits, SOLD_OUT_MIN_YEAR_UNITS, type DemandContext, type Unit } from './demand';
 import { isCountable, isOwnBrand, lineRevenue, type InventorySnapshot } from './shopify';
 
-// Studio one-offs: one-of-a-kind skeins sold under a single listing per base.
-// They're real stock with real value, but never part of dye planning.
-const ONE_OFF = /\bstudio\s+(improv|seconds?|misfits?)\b/i;
-export const isOneOff = (name: string) => ONE_OFF.test(name || '');
+// Studio one-offs (Studio Improv / Seconds / Misfits, or any listing mapped
+// as a one-off): real stock with real value, but never part of dye planning.
+// A Studio-named listing mapped to "Ignore" before one-offs existed still counts.
+export function isOneOff(name: string, ctx: DemandContext) {
+    const r = resolveName(name, ctx);
+    return r.kind === 'oneoff' || (r.kind === 'ignore' && isOneOffName(name));
+}
 
 export interface OneOffRow { name: string; onHand: number; price: number; value: number }
 
@@ -81,7 +84,7 @@ export function onHandSummary(D: DemandSummary, snapshot?: InventorySnapshot | n
     }).filter((r) => r.colorway && (r.onHand > 0 || r.coming > 0 || r.soldOut));
 
     // Stock-upload listings that couldn't be matched to a colorway, so they're
-    // missing from the counts (Studio Improv-style "ignore" items and kits are
+    // missing from the counts (one-offs, "ignore" items and kits are
     // left out on purpose and aren't listed here).
     const unmatched: { name: string; available: number }[] = [];
     // One-offs are priced at what that same listing sold for over the past year.
@@ -90,14 +93,14 @@ export function onHandSummary(D: DemandSummary, snapshot?: InventorySnapshot | n
         const yearAgo = daysAgo(today, 365);
         const listingPrice = new Map<string, { rev: number; qty: number }>();
         for (const l of D.lines) {
-            if (!isCountable(l) || l.orderDate <= yearAgo || !isOneOff(l.lineName)) continue;
+            if (!isCountable(l) || l.orderDate <= yearAgo || !isOneOff(l.lineName, D.ctx)) continue;
             const v = listingPrice.get(normText(l.lineName)) || { rev: 0, qty: 0 };
             v.rev += lineRevenue(l); v.qty += Number(l.quantity) || 0;
             listingPrice.set(normText(l.lineName), v);
         }
         for (const row of snapshot?.rows || []) {
             if (row.available <= 0 || !isOwnBrand(row.vendor, row.name)) continue;
-            if (isOneOff(row.name)) {
+            if (isOneOff(row.name, D.ctx)) {
                 const p = listingPrice.get(normText(row.name));
                 const price = p && p.qty ? p.rev / p.qty : 0;
                 oneOffs.push({ name: row.name.replace(/^celestial dyeworks\s*-\s*/i, ''), onHand: row.available, price, value: row.available * price });
