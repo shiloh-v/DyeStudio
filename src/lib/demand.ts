@@ -1522,6 +1522,7 @@ export interface RestockPlanInput {
     supply?: Supply;                // on hand + coming (Pipeline incl. Ready for Labels, planned sessions)
     windowDays?: number;
     labTests?: any[];               // Color Lab sketches to test (each as a pair of colorLab pans)
+    labPool?: any[];                // untested Color Lab sketches that may fill racks nothing else can
     forceBatch?: boolean;           // plan a batch even if nothing is running low
     stockBias?: StockBias;          // how much yarn on hand steers the plan (default balanced)
 }
@@ -1889,8 +1890,24 @@ export function planRestock(input: RestockPlanInput) {
                 if (texturedName(c)) textured += 2;
             }
         }
-        for (const lv of overLevels(maxOver)) for (const c of rackFillNames) {
+        // Sellers within their range first, then Color Lab tests (at most
+        // LAB_TESTS_PER_BATCH a batch; their fixed combos must be the
+        // batch's), then sellers up to OVER_RANGE_SKEINS over.
+        const labs: string[] = [];
+        const addLabs = () => {
+            if (!labFillCombos.every((k) => combos.includes(k))) return;
+            for (const [name, sk] of labPool) {
+                if (room <= 0 || labCount + labs.length >= LAB_TESTS_PER_BATCH) break;
+                if (labsUsed.has(name)) continue;
+                if (isTexturedColor(sk) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
+                out.push(...labTestPans(name, sk, ctx, input.units));
+                labs.push(name); room--;
+                if (isTexturedColor(sk)) textured += 2;
+            }
+        };
+        for (const lv of overLevels(maxOver)) for (const c of [...rackFillNames, ...(lv.noOver ? [LAB_MARK] : [])]) {
             if (room <= 0) break;
+            if (c === LAB_MARK) { addLabs(); continue; }
             if (kept.includes(c) || fills.includes(c)) continue;
             if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
             const add = buildRestockPans([asEmpty(c)], recipes, { ...opts, ...lv });
@@ -1899,9 +1916,18 @@ export function planRestock(input: RestockPlanInput) {
             over += lv.over || 0;
             if (texturedName(c)) textured += 2;
         }
-        return { combos, pans: out, kept, dropped, fills, room, over, tops, stock, local, fixed: !!fixed };
+        return { combos, pans: out, kept, dropped, fills, labs, room, over, tops, stock, local, fixed: !!fixed };
     };
+    const filledLabs: string[] = [];
     const droppedOnce = new Set<string>();
+    // Untested Color Lab sketches (not already in the plan or taken out).
+    const LAB_MARK = '\u0000lab';
+    // The lab recipe's combos (LAB_TEST_PANS), in the catalog's spelling.
+    const labFillCombos = [...new Set(LAB_TEST_PANS.flat().map((y) => comboOf(ctx.catalog.find((x) => normText(x.myName) === normText(y.base))?.myName || y.base, y.hankSize)))];
+    const labsUsed = new Set<string>([...labByName.keys()]);
+    const labPool: [string, any][] = (input.fill ? input.labPool || [] : [])
+        .map((k: any) => [String(k.customName || k.colorId || 'Color Lab test'), k] as [string, any])
+        .filter(([n]) => !labsUsed.has(n) && !removed.has(n) && !base.some((c) => c.colorway === n));
     for (let bi = 0; bi < built.length && bi < 50; bi++) {
         const b = built[bi] as typeof built[number] & { pending?: string[] };
         const labLoad = b.load.filter((p: any) => p.type === 'colorLab');
@@ -1919,9 +1945,11 @@ export function planRestock(input: RestockPlanInput) {
         const hasTextured = colors.some(texturedName);
         // Lab tests are locked to their combos; otherwise any set that can
         // fill a tonal pair (and a textured one, if a textured color is in).
-        const sets = labLoad.length ? [current] : comboSets.filter((k) => feasible(k, TONAL_PAN_GRAMS) && (!hasTextured || feasible(k, TEXTURED_PAN_GRAMS)));
+        // (Lab tests' own combos too, while there are sketches to test.)
+        const labSet = (k: string[]) => labPool.length > 0 && labFillCombos.every((x) => k.includes(x));
+        const sets = labLoad.length ? [current] : comboSets.filter((k) => (feasible(k, TONAL_PAN_GRAMS) || labSet(k)) && (!hasTextured || feasible(k, TEXTURED_PAN_GRAMS)));
         let best: ReturnType<typeof fillTrial> | null = null;
-        const score = (t: ReturnType<typeof fillTrial>) => (t.room <= 0 ? 1e9 : -1e6 * t.room) + 1e3 * t.kept.length - t.over + (t.fixed ? 0.5 : 0);
+        const score = (t: ReturnType<typeof fillTrial>) => (t.room <= 0 ? 1e9 : -1e6 * t.room) + 1e3 * t.kept.length - t.over - 0.1 * t.labs.length + (t.fixed ? 0.5 : 0);
         // Never past OVER_RANGE_SKEINS over a size's max (e.g. 100g: 10).
         for (const maxOver of [OVER_RANGE_SKEINS]) {
             if (current.length && !b.pending) {
@@ -1949,8 +1977,11 @@ export function planRestock(input: RestockPlanInput) {
         pans.push(...withIds);
         topUps += best.tops;
         best.fills.forEach((c) => { if (!extras.includes(c)) extras.push(c); });
+        best.labs.forEach((n) => { labsUsed.add(n); filledLabs.push(n); });
+        b.slot.labs.push(...best.labs);
         b.slot.combos = best.combos;
         b.load = sortPansInDyeOrder([...labLoad, ...(best.fixed ? panLoad : []), ...withIds], recipes, input.inventory);
+        // (Lab tests added here are in withIds.)
         delete b.pending;
         // Colors that don't fit the new combos get a batch of their own.
         const moved = best.dropped.filter((c) => !droppedOnce.has(c));
@@ -1997,7 +2028,7 @@ export function planRestock(input: RestockPlanInput) {
     // Gradient trays go last in the oven order, one per batch while dyes need one.
     const batches = ordered.map((b, bi) => (b.slot.tray && dyes.length ? [...b.load, gradientTray(dyes.shift()!, trayYarn, bi)] : b.load));
     const repeats = ordered.map((b) => b.repeats);
-    return { pans, topUps, unplanned, blocked, batches, yarnShort, repeats, extras, manual, gradientDyes, labTests: [...labByName.keys()], adjust };
+    return { pans, topUps, unplanned, blocked, batches, yarnShort, repeats, extras, manual, gradientDyes, labTests: [...labByName.keys(), ...filledLabs], filledLabs, adjust };
 }
 
 
