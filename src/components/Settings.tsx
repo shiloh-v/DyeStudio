@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { confirmDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
 import { chemSettings, OVEN_SPACES } from '../lib/chemicals';
+import { photoLabels, type PhotoLabel, type PhotoRemind } from '../lib/photoLabels';
 import { disposableUsage, findDisposableItem, DISPOSABLE_ROLES, DISPOSABLE_NEW_ITEM, DISPOSABLE_LABEL } from '../lib/disposables';
 
-export function Settings({ settings, saveSettings, inventory, saveInventory, darkMode, toggleDark }) {
+export function Settings({ settings, saveSettings, inventory, saveInventory, recipes = [], saveRecipes, darkMode, toggleDark }) {
     const [activeSection, setActiveSection] = useState('colorTypes');
     const [newItem, setNewItem] = useState('');
     const [newSizeMapping, setNewSizeMapping] = useState({ grams: '', name: '' });
@@ -273,6 +274,8 @@ export function Settings({ settings, saveSettings, inventory, saveInventory, dar
                 </div>
             </div>
 
+            <PhotoTypes settings={settings} saveSettings={saveSettings} recipes={recipes} saveRecipes={saveRecipes} />
+
             <div className="bg-white rounded-lg card-shadow p-6">
                 <h3 className="text-lg font-semibold mb-4">Manage Dropdown Options</h3>
                 
@@ -406,6 +409,177 @@ export function Settings({ settings, saveSettings, inventory, saveInventory, dar
                         )}
                     </div>
                 )}
+            </div>
+        </div>
+    );
+}
+
+const REMIND_OPTIONS: { value: '' | PhotoRemind; label: string }[] = [
+    { value: '', label: 'No reminder' },
+    { value: 'dyeDay', label: 'Remind on dye day (Up Next)' },
+    { value: 'labeling', label: 'Remind when ready for labels (Pipeline)' },
+    { value: 'labeled', label: 'Remind once labeled (Pipeline)' },
+];
+
+// How many of a type each color needs: one, one per yarn base, or one per base + skein size.
+const PER_OPTIONS = [
+    { value: 'color', label: 'One per color' },
+    { value: 'base', label: 'One per base' },
+    { value: 'baseSize', label: 'One per base + size' },
+];
+const perOf = (l: PhotoLabel) => (l.perBase ? (l.perSize ? 'baseSize' : 'base') : 'color');
+
+// Recipe photo types: the label dropdown on Recipes, in order, plus which ones
+// the app reminds you to take and when.
+function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
+    const labels = photoLabels(settings);
+    const [newName, setNewName] = useState('');
+    const [editing, setEditing] = useState<{ idx: number; value: string } | null>(null);
+
+    const save = (next: PhotoLabel[]) => saveSettings({ ...settings, photoLabels: next });
+    const taken = (name: string, except = -1) =>
+        labels.some((l, i) => i !== except && l.name.toLowerCase() === name.toLowerCase());
+
+    const add = () => {
+        const name = newName.trim();
+        if (!name) return;
+        if (taken(name)) { toast(`"${name}" is already in the list`, 'info'); return; }
+        save([...labels, { name }]);
+        setNewName('');
+    };
+
+    const setRemind = (idx: number, remind: string) =>
+        save(labels.map((l, i) => (i === idx ? { ...l, remind: (remind || null) as PhotoRemind | null } : l)));
+
+    const colorTypes: string[] = settings.colorTypes || [];
+    const setColorType = (idx: number, colorType: string) =>
+        save(labels.map((l, i) => (i === idx ? { ...l, colorType: colorType || null } : l)));
+
+    const setPer = (idx: number, per: string) =>
+        save(labels.map((l, i) => (i === idx ? { ...l, perBase: per !== 'color', perSize: per === 'baseSize' } : l)));
+
+    const move = (idx: number, dir: number) => {
+        const next = [...labels];
+        [next[idx], next[idx + dir]] = [next[idx + dir], next[idx]];
+        save(next);
+    };
+
+    const remove = async (idx: number) => {
+        const name = labels[idx].name;
+        if (labels.length === 1) { toast('Keep at least one photo type', 'info'); return; }
+        if (await confirmDialog({
+            message: `Remove "${name}"? Photos already labeled "${name}" keep their label.`,
+            confirmText: 'Remove', danger: true,
+        })) save(labels.filter((_, i) => i !== idx));
+    };
+
+    // Renaming also relabels existing recipe photos, so reminders keep counting them.
+    const rename = async () => {
+        if (!editing) return;
+        const { idx, value } = editing;
+        setEditing(null);
+        const oldName = labels[idx].name;
+        const name = value.trim();
+        if (!name || name === oldName) return;
+        if (taken(name, idx)) { toast(`"${name}" is already in the list`, 'info'); return; }
+        let count = 0;
+        const updated = (recipes || []).map(r => {
+            if (!r.photos?.some(p => p.label === oldName)) return r;
+            return { ...r, photos: r.photos.map(p => (p.label === oldName ? (count++, { ...p, label: name }) : p)) };
+        });
+        if (count && saveRecipes && !(await saveRecipes(updated))) return;
+        save(labels.map((l, i) => (i === idx ? { ...l, name } : l)));
+        if (count) toast(`Renamed ${count} photo${count === 1 ? '' : 's'} on recipes to "${name}"`, 'success');
+    };
+
+    return (
+        <div className="bg-white rounded-lg card-shadow p-6">
+            <h3 className="text-lg font-semibold mb-1">Recipe Photo Types</h3>
+            <p className="text-sm text-gray-500 mb-4">
+                The labels you can pick for a recipe photo, in order. When you drop in several
+                photos at once they're labeled in this order. Click a name to rename it; photos
+                already using it are renamed too. Set “One per base” for a type you take on each
+                yarn base, or “One per base + size” for each base and skein size (you'll pick
+                them on the photo); its reminder only asks for the ones that don't have a photo yet. Limit a type to one color type (e.g. speckled only)
+                and it's only offered and reminded on those recipes.
+            </p>
+            <div className="space-y-2 mb-4">
+                {labels.map((l, idx) => (
+                    <div key={l.name} className="flex flex-wrap sm:flex-nowrap items-center gap-2 px-3 py-2 bg-gray-50 rounded-lg border">
+                        <div className="flex flex-col flex-shrink-0">
+                            <button type="button" onClick={() => move(idx, -1)} disabled={idx === 0}
+                                aria-label={`Move ${l.name} up`}
+                                className={`text-xs px-1 leading-tight ${idx === 0 ? 'text-gray-300' : 'text-teal-600 hover:bg-teal-50 rounded'}`}>▲</button>
+                            <button type="button" onClick={() => move(idx, 1)} disabled={idx === labels.length - 1}
+                                aria-label={`Move ${l.name} down`}
+                                className={`text-xs px-1 leading-tight ${idx === labels.length - 1 ? 'text-gray-300' : 'text-teal-600 hover:bg-teal-50 rounded'}`}>▼</button>
+                        </div>
+                        {editing?.idx === idx ? (
+                            <input
+                                autoFocus
+                                onFocus={(e) => e.target.select()}
+                                value={editing.value}
+                                onChange={(e) => setEditing({ idx, value: e.target.value })}
+                                onBlur={rename}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                    if (e.key === 'Escape') setEditing(null);
+                                }}
+                                aria-label="Photo type name"
+                                className="flex-1 min-w-0 px-2 py-1 text-sm border rounded focus:ring-2 focus:ring-teal-500"
+                            />
+                        ) : (
+                            <button type="button" onClick={() => setEditing({ idx, value: l.name })}
+                                title="Rename"
+                                className="flex-1 min-w-0 text-left text-sm font-medium text-gray-900 truncate hover:text-teal-700">
+                                {l.name}
+                            </button>
+                        )}
+                        <select
+                            value={l.remind || ''}
+                            onChange={(e) => setRemind(idx, e.target.value)}
+                            aria-label={`Reminder for ${l.name}`}
+                            className="text-sm px-2 py-1 border rounded bg-white focus:ring-2 focus:ring-teal-500"
+                        >
+                            {REMIND_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                        <select
+                            value={l.colorType || ''}
+                            onChange={(e) => setColorType(idx, e.target.value)}
+                            aria-label={`Recipes ${l.name} applies to`}
+                            className="text-sm px-2 py-1 border rounded bg-white capitalize focus:ring-2 focus:ring-teal-500"
+                        >
+                            <option value="">All recipes</option>
+                            {(l.colorType && !colorTypes.includes(l.colorType) ? [...colorTypes, l.colorType] : colorTypes).map(t => (
+                                <option key={t} value={t}>{t} only</option>
+                            ))}
+                        </select>
+                        <select
+                            value={perOf(l)}
+                            onChange={(e) => setPer(idx, e.target.value)}
+                            aria-label={`How many ${l.name} photos per color`}
+                            className="text-sm px-2 py-1 border rounded bg-white focus:ring-2 focus:ring-teal-500"
+                        >
+                            {PER_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                        <button type="button" onClick={() => remove(idx)} aria-label={`Remove ${l.name}`}
+                            className="text-red-600 hover:text-red-800 px-1">✕</button>
+                    </div>
+                ))}
+            </div>
+            <div className="flex gap-2">
+                <input
+                    type="text"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && add()}
+                    className="flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500"
+                    placeholder="New photo type, e.g. Flat Lay"
+                />
+                <button onClick={add}
+                    className="bg-teal-600 text-white px-4 sm:px-6 py-2 rounded-lg hover:bg-teal-700 transition-colors font-medium whitespace-nowrap">
+                    Add
+                </button>
             </div>
         </div>
     );

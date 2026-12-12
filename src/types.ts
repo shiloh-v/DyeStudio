@@ -27,7 +27,7 @@ export interface Recipe {
   colorSolutions?: { name?: string; dyes?: DyeAmount[]; targetMl?: Num }[];
   instructions?: string;
   photo?: string;
-  photos?: { id: ID; data: string; label?: string }[];
+  photos?: { id: ID; data: string; label?: string; base?: string; size?: number }[]; // base / size (grams): for per-base and per base + size photo types
   notes?: string;
   created?: string;
   aliases?: string[];   // old names (recorded on rename) — still matched in Shopify sales, stock, kits
@@ -266,6 +266,8 @@ export interface Settings {
   dyeCatalog?: DyeCatalogEntry[];
   // Shopify demand: manual line-name → colorway/kit/base/size overrides, and the
   // last uploaded Shopify stock-level snapshot. See src/lib/demand.ts.
-  shopifyMap?: Record<string, { kind?: 'colorway' | 'kit' | 'ignore' | 'improv' | 'seconds'; recipeId?: number; kitId?: number; base?: string; hankSize?: number }>;
+  shopifyMap?: Record<string, { kind?: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore' | 'improv' | 'seconds'; recipeId?: number; kitId?: number; base?: string; hankSize?: number }>;
   shopifyInventory?: { importedAt: string; rows: { name: string; sku: string; available: number }[] } | null;
+  // Recipe photo types, in dropdown order; see src/lib/photoLabels.ts.
+  photoLabels?: { name: string; remind?: 'dyeDay' | 'labeling' | 'labeled' | null; perBase?: boolean; perSize?: boolean; colorType?: string | null }[];
 }

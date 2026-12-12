@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
-import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
+import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
 import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
 import { type DyeOrderRow, type PlanDyeCheck } from '../lib/dyeUsage';
 import { DEMAND_WINDOWS, demandPrefs, demandSummary, type PlanEdits } from '../lib/demandSummary';
@@ -490,7 +490,7 @@ function PlanPreview({ plan, dyeCheck, planColorways, edits, setEdits, edited, r
             <div className="flex flex-wrap justify-between items-center gap-3 mb-1">
                 <h3 className="text-lg font-semibold">📋 Batch plan</h3>
                 <div className="flex flex-wrap items-center gap-4">
-                    <div className="text-sm text-gray-600 flex items-center gap-2" title="How much your undyed yarn on hand steers the plan. Demand always decides which colors get dyed and the skeins they need; this sways the rest: each batch's second yarn combo, the top-up skeins that fill pans to 300g, and which best sellers take spare racks.">
+                    <div className="text-sm text-gray-600 flex items-center gap-2" title="How much your undyed yarn on hand steers the plan. Demand always decides which colors get dyed and the skeins they need; this sways the rest: each batch's second yarn combo, the top-up skeins that fill pans, and which best sellers take spare racks.">
                         <span>Plan for</span>
                         <div className="inline-flex rounded-md border border-gray-300 overflow-hidden" role="group" aria-label="Demand vs yarn on hand">
                             {STOCK_BIASES.map((b) => {
@@ -505,23 +505,36 @@ function PlanPreview({ plan, dyeCheck, planColorways, edits, setEdits, edited, r
                             })}
                         </div>
                     </div>
-                    <label className="text-sm text-gray-600 flex items-center gap-2" title="Top each pan up to 300g in the bases/sizes that colorway sells in, and fill a short last batch with your next best sellers.">
+                    <label className="text-sm text-gray-600 flex items-center gap-2" title="Top each pan up to full (400g tonal, 300g variegated/speckled) in the bases/sizes that colorway sells in, and fill a short last batch with your next best sellers.">
                         <input type="checkbox" checked={edits.fill} onChange={(e) => setEdits((x) => ({ ...x, fill: e.target.checked }))} />
-                        Fill pans to 300g
+                        Fill pans
                     </label>
                 </div>
             </div>
             <p className="text-xs text-gray-500 mb-2">{STOCK_BIAS_HELP[edits.stockBias || 'balanced']}</p>
             <p className="text-sm text-gray-500 mb-4">
-                Built automatically from Dye next: each colorway as 2 × 300g pans, 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch, plus a gradient tray while dyes still need one. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
+                Built automatically from Dye next: each colorway as a pair of pans (2 × 400g tonal, 2 × 300g variegated/speckled), 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch, plus a gradient tray while dyes still need one. Each size is dyed up to its restock range (minis 5–12, 50g 6–10, 100g 4–8 in stock, counting what's on hand and coming); a pair goes up to 2 skeins over only when nothing else fills it, and its pans say so. Best sellers lead; {RESERVED_STOCK_RACKS} racks per batch go to colors that are only below your stock minimums, emptiest first, so every color gets stocked in turn. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
             </p>
+            {plan.blocked?.length > 0 && (
+                <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
+                    <div className="font-semibold text-amber-900 mb-1">⏸ Waiting for sales — stock is near the top of the range</div>
+                    <p className="text-amber-900 mb-2">
+                        These colors can't fill a full pair (with at most 2 yarn combos) without going past the top of a size's restock range. They come back on their own as their stock sells and makes room.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        {plan.blocked.map((c) => (
+                            <span key={c} className="bg-white border border-amber-200 rounded px-2 py-1 text-amber-900">{c}</span>
+                        ))}
+                    </div>
+                </div>
+            )}
             {plan.unplanned?.length > 0 && (
                 <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
                     <div className="font-semibold text-amber-900 mb-1">⚠️ Not planned — nothing to fill the pans with</div>
                     <p className="text-amber-900 mb-2">
                         {edits.fill
                             ? "These colors have no sales mix or catalog sizes on a default base to fill a pair with, so they weren't given pans. Add their yarn by hand in Dye Sessions after creating the drafts."
-                            : 'With "Fill pans to 300g" off, these colors have no sized demand to put in a pair. Turn fill on, or add their yarn by hand in Dye Sessions.'}
+                            : 'With "Fill pans" off, these colors have no sized demand to put in a pair. Turn fill on, or add their yarn by hand in Dye Sessions.'}
                     </p>
                     <div className="flex flex-wrap gap-2">
                         {plan.unplanned.map((c) => (

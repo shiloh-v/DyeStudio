@@ -535,6 +535,8 @@ export function YarnDyeManager() {
                             saveSettings={saveSettings}
                             inventory={inventory}
                             saveInventory={saveInventory}
+                            recipes={recipes}
+                            saveRecipes={saveRecipes}
                             darkMode={darkMode}
                             toggleDark={toggleDark}
                         />

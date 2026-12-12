@@ -20,17 +20,19 @@ import { sortPansInDyeOrder } from './darkness';
 export interface ShopifyMapping {
     // 'improv' / 'seconds' = sold as the Studio Improv / Studio Seconds color
     // (for listings whose name doesn't say so; ones that do match automatically).
-    kind?: 'colorway' | 'kit' | 'ignore' | 'improv' | 'seconds';
+    kind?: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore' | 'improv' | 'seconds';
     recipeId?: number;
+    recipeIds?: number[]; // 'mixed': colorways the sales are spread across (none = base only)
     kitId?: number;
     base?: string;
     hankSize?: number;
 }
 
 export interface Resolved {
-    kind: 'colorway' | 'kit' | 'ignore' | 'unknown';
+    kind: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore' | 'unknown';
     recipeId?: number;
     colorway?: string;
+    colorways?: { recipeId: number; name: string }[]; // 'mixed' only
     kitId?: number;
     kitName?: string;
     base?: string;
@@ -122,6 +124,13 @@ function autoBase(text: string, catalog: YarnBase[]): YarnBase | undefined {
     return byWeight.length === 1 ? byWeight[0] : undefined;
 }
 
+// Studio one-offs (Misfits, or any listing mapped as a one-off): one-of-a-kind
+// skeins sold under a single listing per base. Real stock with real value,
+// but never part of dye planning. Studio Improv and Studio Seconds aren't
+// one-offs by default: they're colors (batches marked so in the Pipeline).
+const ONE_OFF = /\bstudio\s+misfits?\b/i;
+export const isOneOffName = (name: string) => ONE_OFF.test(name || '');
+
 /** Resolve a Shopify line name (orders) or variant name (inventory). */
 export function resolveName(name: string, ctx: DemandContext): Resolved {
     const key = normText(name);
@@ -130,11 +139,14 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
     // Studio Improv and Studio Seconds are tracked as colors of their own (no
     // recipe): skeins marked so in the Pipeline are stocked under them, so
     // their sales count against them. A listing named that way matches even if
-    // it was mapped to Ignore before; mapping it to a colorway or kit still wins.
+    // it was mapped to Ignore before; any other mapping (colorway, kit, base
+    // only, one-off) still wins.
     const outcomeColor = m.kind === 'improv' ? STUDIO_IMPROV
         : m.kind === 'seconds' ? OUTCOMES.seconds.label
-        : m.kind !== 'colorway' && m.kind !== 'kit' ? outcomeColorOfName(name) : null;
+        : !m.kind || m.kind === 'ignore' ? outcomeColorOfName(name) : null;
     if (!outcomeColor && m.kind === 'ignore') return { kind: 'ignore', manual: true };
+    if (m.kind === 'oneoff') return { kind: 'oneoff', manual: true };
+    if (!m.kind && isOneOffName(name)) return { kind: 'oneoff' };
 
     let out: Resolved = { kind: 'unknown' };
 
@@ -143,6 +155,14 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
     } else if (m.kind === 'kit' && m.kitId != null) {
         const kit = ctx.kits.find((k) => Number(k.id) === Number(m.kitId));
         if (kit) out = { kind: 'kit', kitId: kit.id, kitName: kit.name, manual: true };
+    } else if (m.kind === 'mixed') {
+        // Mixed colors on one base: counts toward that base + size; spread
+        // evenly across the chosen colorways, if any.
+        const colorways = (m.recipeIds || [])
+            .map((id) => ctx.recipes.find((x) => Number(x.id) === Number(id)))
+            .filter((r): r is Recipe => !!r)
+            .map((r) => ({ recipeId: r.id, name: r.name }));
+        out = { kind: 'mixed', colorways, manual: true };
     } else if (m.kind === 'colorway' && m.recipeId != null) {
         const r = ctx.recipes.find((x) => Number(x.id) === Number(m.recipeId));
         if (r) out = { kind: 'colorway', recipeId: r.id, colorway: r.name, manual: true };
@@ -169,7 +189,7 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
         }
     }
 
-    if (out.kind === 'colorway') {
+    if (out.kind === 'colorway' || out.kind === 'mixed') {
         const baseEntry = m.base
             ? ctx.catalog.find((b) => b.myName === m.base) || ({ myName: m.base } as YarnBase)
             : autoBase(name, ctx.catalog);
@@ -185,16 +205,16 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
     return out;
 }
 
-/** Fully matched = we know colorway + base + size (or it's a kit / ignored). */
+/** Fully matched = we know colorway + base + size (or it's a kit / one-off / ignored). */
 export function isResolved(r: Resolved): boolean {
-    if (r.kind === 'ignore' || r.kind === 'kit') return true;
-    return r.kind === 'colorway' && !!r.base && !!r.hankSize;
+    if (r.kind === 'ignore' || r.kind === 'kit' || r.kind === 'oneoff') return true;
+    return (r.kind === 'colorway' || r.kind === 'mixed') && !!r.base && !!r.hankSize;
 }
 
 // ---------- Units (one skein-level demand entry) ----------
 
 export interface Unit {
-    colorway: string;
+    colorway: string;  // '' for base-only sales (mixed colors, no colorway)
     recipeId?: number;
     base: string;      // '' when unknown
     hankSize: number;  // 0 when unknown
@@ -226,6 +246,12 @@ export function unitsForLine(line: SaleLine, ctx: DemandContext, resolveCache?: 
 
     if (r.kind === 'colorway' && r.colorway) {
         return [{ ...common, colorway: r.colorway, recipeId: r.recipeId, base: r.base || '', hankSize: r.hankSize || 0, qty, revenue }];
+    }
+    if (r.kind === 'mixed') {
+        const base = r.base || '', hankSize = r.hankSize || 0;
+        const cws = r.colorways || [];
+        if (!cws.length) return [{ ...common, colorway: '', base, hankSize, qty, revenue }];
+        return cws.map((c) => ({ ...common, colorway: c.name, recipeId: c.recipeId, base, hankSize, qty: qty / cws.length, revenue: revenue / cws.length }));
     }
     if (r.kind === 'kit') {
         const kit = ctx.kits.find((k) => Number(k.id) === Number(r!.kitId));
@@ -272,7 +298,8 @@ function aggregate(units: Unit[], keyFn: (u: Unit) => string, labelFn: (u: Unit)
         a._orders.add(u.order);
     }
     return [...map.values()]
-        .map(({ _orders, ...a }) => ({ ...a, orders: _orders.size }))
+        // Split sales (mixed colors) can leave fractions; keep one decimal.
+        .map(({ _orders, ...a }) => ({ ...a, units: Math.round(a.units * 10) / 10, orders: _orders.size }))
         .sort((x, y) => y.units - x.units || y.revenue - x.revenue);
 }
 
@@ -294,11 +321,13 @@ export function windowUnits(units: Unit[], today: string, days: number | null): 
     return units.filter((u) => u.date > from && u.date <= today);
 }
 
-export const byColorway = (units: Unit[]) => aggregate(units, (u) => u.colorway, (u) => u.colorway);
+// Base-only sales (no colorway) count toward bases but never toward a colorway or combo.
+const withColorway = (units: Unit[]) => units.filter((u) => u.colorway);
+export const byColorway = (units: Unit[]) => aggregate(withColorway(units), (u) => u.colorway, (u) => u.colorway);
 export const byBase = (units: Unit[]) =>
     aggregate(units, (u) => (u.base ? `${u.base}||${u.hankSize}` : '?'), (u) => comboLabel(u.base, u.hankSize));
 export const byCombo = (units: Unit[]) =>
-    aggregate(units, (u) => comboKey(u.colorway, u.base, u.hankSize), (u) => `${u.colorway} · ${comboLabel(u.base, u.hankSize)}`);
+    aggregate(withColorway(units), (u) => comboKey(u.colorway, u.base, u.hankSize), (u) => `${u.colorway} · ${comboLabel(u.base, u.hankSize)}`);
 
 /** Last `n` months (YYYY-MM), oldest first, ending with the month of `today`. */
 export function lastMonths(today: string, n: number): string[] {
@@ -713,16 +742,34 @@ export const panGramsFor = (x: any) => (x?.textured === true || isTexturedColor(
 export const MICRO_GRAMS = 10;
 export const MINI_GRAMS = 20;
 /**
- * Per color/base/size in a batch (across the colorway's pans, any split):
- * if a size is dyed at all, at least `min` and at most `max` skeins.
- *   minis 5–12 · 50s 6–10 · fulls 4–8
+ * Restock range per color/base/size, in TOTAL dyed stock (on hand + coming):
+ * when a size is dyed, the session brings that stock to at least `min` and
+ * never past `max`.   minis 5–12 · 50s 6–10 · fulls 4–8
+ * (Not a per-session count — see dyeBounds for what one session may dye.)
  */
 export const SIZE_BOUNDS: Record<number, { min: number; max: number }> = {
     20: { min: 5, max: 12 },
     50: { min: 6, max: 10 },
     100: { min: 4, max: 8 },
 };
+/**
+ * Skeins a pair may go past a size's restock max — only when the color can't
+ * fill a full pair on the batch's combos otherwise (pan note says so).
+ */
+export const OVER_RANGE_SKEINS = 2;
 export const sizeBounds = (h: number) => SIZE_BOUNDS[h] || { min: 1, max: 99 };
+/**
+ * Skeins one session may dye of a color/base/size, given `have` already dyed
+ * (on hand + coming): enough to reach the size's minimum (at least 1), never
+ * past its maximum. `max` 0 = already at the top of the range, dye none.
+ * E.g. 3 minis on hand → dye 2–9.
+ */
+export function dyeBounds(h: number, have = 0, over = 0): { min: number; max: number } {
+    const b = sizeBounds(h);
+    const hv = Math.max(0, Math.floor(have || 0));
+    const max = Math.max(0, b.max + over - hv);
+    return { min: Math.min(max, Math.max(1, b.min - hv)), max };
+}
 
 /**
  * Specialty bases (Solis, Stardust, Nova DK) aren't planned automatically — not
@@ -812,7 +859,16 @@ const shelfPairShare = (shelf: Map<string, number> | undefined, k: string) => {
 export const comboName = (k: string) => { const [b, h] = k.split('||'); return `${b} ${h}g`; };
 
 /** One colorway as the batch planner sees it: combo → weight (sales need first, then its sales mix). */
-export interface BatchCandidate { colorway: string; weights: Map<string, number>; needBased: boolean; textured?: boolean }
+export interface BatchCandidate {
+    colorway: string; weights: Map<string, number>; needBased: boolean; textured?: boolean;
+    restock?: boolean;   // only below the stock floor (no sales need) — takes the reserved racks
+}
+/**
+ * Racks per batch kept for colors that are only below the stock floor (no
+ * sales need), emptiest first, so every color gets stocked in turn while best
+ * sellers take the rest. Unused reserved racks go back to sellers.
+ */
+export const RESERVED_STOCK_RACKS = 2;
 export interface BatchSlot { combos: string[]; colorways: string[]; labs: string[]; tray: boolean; cap: number }
 
 const topCombo = (c: BatchCandidate) => [...c.weights.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -830,7 +886,8 @@ export interface AssignOptions {
     allCombos?: string[];                     // every default-base combo (to complete a batch's pair)
     feasible?: (combos: string[], capacity?: number) => boolean; // can these combos alone fill a pair of `capacity`g pans?
     prior?: (combo: string) => number;        // shop-wide share (tie-break for a combo nobody here needs)
-    canPair?: (combos: string[], need: string, qty: number, capacity?: number) => boolean; // can `qty` of `need` make a full pair with these combos?
+    canPair?: (combos: string[], need: string, qty: number, capacity?: number, colorway?: string, strict?: boolean) => boolean; // can `qty` of `need` make a full pair with these combos?
+    bounds?: (colorway: string, combo: string) => { min: number; max: number }; // skeins this color may dye of a combo (dyeBounds)
     shelf?: Map<string, number>;              // spare undyed skeins per combo (base||size)
     shelfWeight?: number;                     // STOCK_BIAS_WEIGHT: how much yarn on hand sways the combo choice
 }
@@ -856,7 +913,7 @@ export function assignBatches(
     trays: number,
     forceBatch = false,
     o: AssignOptions = {}
-): { slots: BatchSlot[]; noCombo: string[] } {
+): { slots: BatchSlot[]; noCombo: string[]; blocked: string[] } {
     const feasible = o.feasible || (() => true);
     const prior = o.prior || (() => 0);
     const shelfWeight = o.shelfWeight || 0;
@@ -878,8 +935,9 @@ export function assignBatches(
                 const h = Number(k.split('||')[1]) || 1;
                 const qty = Math.floor(w / 1000 / h);
                 if (qty <= 0) return;
-                const b = sizeBounds(h);
+                const b = o.bounds ? o.bounds(c.colorway, k) : sizeBounds(h);
                 const g = Math.min(b.max, Math.max(b.min, qty)) * h;
+                if (g <= 0) return;
                 if (used + g > 2 * panGramsFor(c)) return;
                 used += g; kept.push(k); use(k, g);
             });
@@ -903,18 +961,27 @@ export function assignBatches(
         return best;
     };
     // …and only joins a batch whose combos can make a full pair around that
-    // need (e.g. 50g skeins can't share a pair with 100g ones — SIZE_BOUNDS).
-    const fits = (c: BatchCandidate, combos: string[]) => {
+    // need, within what the color may dye of each (dyeBounds: its restock
+    // range minus the dyed stock it already has).
+    const fits = (c: BatchCandidate, combos: string[], strict = false) => {
         if (!c.needBased) return coverage(c, combos) > 0;
+        // A stock-floor color takes whichever of its short sizes the batch
+        // dyes (the rest wait for a later turn).
+        if (c.restock) return [...c.weights.keys()].some((k) => {
+            if (!combos.includes(k)) return false;
+            const h = Number(k.split('||')[1]) || 1;
+            return !o.canPair || o.canPair(combos, k, Math.floor((c.weights.get(k) || 0) / 1000 / h), panGramsFor(c), c.colorway, strict);
+        });
         const k = top(c)!;
         if (!combos.includes(k)) return false;
         const h = Number(k.split('||')[1]) || 1;
-        return !o.canPair || o.canPair(combos, k, Math.floor((c.weights.get(k) || 0) / 1000 / h), panGramsFor(c));
+        return !o.canPair || o.canPair(combos, k, Math.floor((c.weights.get(k) || 0) / 1000 / h), panGramsFor(c), c.colorway, strict);
     };
     const shelfBonus = (add: string[], got: BatchCandidate[]) => shelfWeight * 0.5 * add.reduce((t, k) =>
         t + shelfPairShare(shelf, k) * Math.min(1, got.filter((c) => (c.weights.get(k) || 0) > 0).length / 2), 0);
     const slots: BatchSlot[] = [];
     const noCombo = colorways.filter((c) => !topCombo(c)).map((c) => c.colorway);
+    const blocked: string[] = [];   // no combos make a full pair within its restock range
     let rest = colorways.filter((c) => topCombo(c));
     const labsLeft = [...labs];
     const open = (): BatchSlot => {
@@ -931,7 +998,7 @@ export function assignBatches(
     // up to MAX_COMBOS_PER_BATCH: whichever let the most of the pool join.
     // `anyCombo`: take colors that don't sell in the batch's combos too (they
     // get dyed on them), keeping the combos as they are.
-    const fillSlot = (s: BatchSlot, pool: BatchCandidate[], anyCombo = false) => {
+    const fillSlot = (s: BatchSlot, pool: BatchCandidate[], anyCombo = false, must?: BatchCandidate) => {
         const room = s.cap - used(s);
         if (room <= 0) return [];
         const pick = (combos: string[]) => {
@@ -939,7 +1006,11 @@ export function assignBatches(
             let textured = texturedPans(s);
             for (const c of pool) {
                 if (out.length >= room) break;
-                if (!anyCombo && !fits(c, combos)) continue;
+                // Only the batch's lead may need skeins past its restock range;
+                // others join only if they fit within it (else a later batch).
+                // A Color Lab batch is locked to the lab recipe's combos, which
+                // can't fill a tonal pair within the range, so it always may.
+                if (!anyCombo && !fits(c, combos, c !== must && !s.labs.length)) continue;
                 // A textured color past the batch's limit waits for a later batch.
                 if (c.textured && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
                 if (c.textured) textured += 2;
@@ -957,30 +1028,65 @@ export function assignBatches(
             const combos = [...s.combos, ...add];
             // A set that can't make a full pair on its own never wins (unless nothing can).
             const got = pick(combos);
-            const ok = feasible(combos, TEXTURED_PAN_GRAMS) && (!got.some((c) => !c.textured) || feasible(combos, TONAL_PAN_GRAMS));
+            // The batch's opening color must make it in (else it never would).
+            if (must && !got.includes(must)) continue;
+            // Most of every batch is tonal (at most MAX_TEXTURED_PANS_PER_BATCH
+            // textured pans), so the combos must always be able to fill a
+            // 2×400g tonal pair — else the rest of the racks stay empty (e.g.
+            // Nova Fingering 20g + Luna DK 50g tops out at 740g). Textured
+            // colors also need their 2×300g pair to work.
+            const ok = feasible(combos, TONAL_PAN_GRAMS) && (!got.some((c) => c.textured) || feasible(combos, TEXTURED_PAN_GRAMS));
             // Fewer combos win a tie; then the combo the shop sells more of.
-            const score = (ok ? 1e6 : 0) + got.reduce((t, c) => t + coverage(c, combos), 0)
+            // A color that only fits by going over its restock range costs a
+            // little, so combos that fit it within the range win a tie.
+            const overOnly = anyCombo || !must || !got.includes(must) ? 0 : Number(!fits(must, combos, true));
+            const score = (ok ? 1e6 : 0) + got.reduce((t, c) => t + coverage(c, combos), 0) - 0.6 * overOnly
                 + shelfBonus(add, got)
                 + add.reduce((t, k) => t + prior(k), 0) * 1e-4 - add.length * 1e-6;
             if (!best || score > best.score + 1e-9) best = { combos, got, score };
         }
+        if (!best) return [];
         s.combos = best!.combos;
         s.colorways.push(...best!.got.map((c) => c.colorway));
         claim(s.combos, best!.got);
         texturedIn.set(s, (texturedIn.get(s) || 0) + 2 * best!.got.filter((c) => c.textured).length);
         return best!.got;
     };
-    while (rest.length || labsLeft.length) {
+    // Sales-driven colors lead; stock-floor colors get RESERVED_STOCK_RACKS
+    // racks in each batch (emptiest first), then whole batches once sales are planned.
+    let stockUp = rest.filter((c) => c.restock);
+    rest = rest.filter((c) => !c.restock);
+    // Place `pool` in the batch; `lead` (if any) must make it, else it's
+    // reported (no combos can make a full pair for it — e.g. every size it
+    // needs is near the top of its restock range) rather than looping.
+    const place = (s: BatchSlot, pool: BatchCandidate[], lead?: BatchCandidate) => {
+        const got = fillSlot(s, pool, false, lead);
+        if (lead && !got.includes(lead)) { blocked.push(lead.colorway); return [...got, lead]; }
+        return got;
+    };
+    while (rest.length || stockUp.length || labsLeft.length) {
         const s = open();
+        const lead = rest[0] || stockUp[0];
         if (labsLeft.length) {
             s.labs = labsLeft.splice(0, LAB_TESTS_PER_BATCH);
             s.combos = [...labCombos];
         } else {
             // The most urgent colorway left always makes this batch.
-            s.combos = [top(rest[0])!];
+            s.combos = [top(lead)!];
         }
-        const got = fillSlot(s, rest);
-        rest = rest.filter((c) => !got.includes(c));
+        if (rest.length) {
+            const hold = Math.min(RESERVED_STOCK_RACKS, stockUp.length);
+            s.cap -= hold;
+            const got = place(s, rest, s.labs.length ? undefined : rest[0]);
+            s.cap += hold;
+            rest = rest.filter((c) => !got.includes(c));
+        }
+        if (stockUp.length) {
+            if (!used(s) && !s.labs.length) s.combos = [top(stockUp[0])!];
+            const got = place(s, stockUp, used(s) || s.labs.length ? undefined : stockUp[0]);
+            stockUp = stockUp.filter((c) => !got.includes(c));
+        }
+        if (!used(s)) slots.pop();
     }
     if (!slots.length && forceBatch && fillers.length) open();
     let pool = fillers.filter((f) => topCombo(f));
@@ -994,7 +1100,7 @@ export function assignBatches(
         const got = fillSlot(s, pool, true);
         pool = pool.filter((c) => !got.includes(c));
     }
-    return { slots: slots.filter((s) => used(s) > 0), noCombo };
+    return { slots: slots.filter((s) => used(s) > 0), noCombo, blocked };
 }
 
 /** A gradient tray (1 rack) for the next dye still needing a gradient. */
@@ -1050,6 +1156,8 @@ export interface RestockOptions {
     stockWeight?: number;                                // STOCK_BIAS_WEIGHT: prefer top-ups from `stock`
     isSpecialty?: (base: string) => boolean;             // bases never used automatically
     combos?: string[];                                   // only these base||size combos (the batch's two)
+    have?: (colorway: string, combo: string) => number;  // dyed skeins on hand + coming (restock range, dyeBounds)
+    noOver?: boolean;                                    // never past the restock range (no OVER_RANGE_SKEINS)
 }
 
 /**
@@ -1078,8 +1186,10 @@ export function buildRestockPans(
     byColor.forEach((items, colorway) => {
         const recipe = findRecipeByName(recipes, colorway) || recipes.find((r) => Number(r.id) === Number(items[0].recipeId));
         const capacity = opts.capacity || panGramsFor(recipe);
-        // Skeins sales call for, per base/size — raised to the size's minimum
-        // and capped at its maximum (SIZE_BOUNDS).
+        // Skeins sales call for, per base/size — raised so the dyed stock
+        // reaches the size's minimum, capped so it never passes its maximum
+        // (SIZE_BOUNDS restock range, via dyeBounds).
+        const boundsOf = (k: string, h: number) => dyeBounds(h, opts.have ? opts.have(colorway, k) : 0);
         const need = new Map<string, { base: string; hankSize: number; need: number }>();
         const otherCombo: string[] = [];
         for (const it of items) {
@@ -1094,8 +1204,11 @@ export function buildRestockPans(
         // raised needs don't fit, keep the most urgent (picks arrive sorted by
         // urgency) and leave the rest for a later batch (still in Dye next).
         const pairGrams = 2 * capacity;
-        need.forEach((v) => {
-            const b = sizeBounds(v.hankSize);
+        const full: string[] = [];
+        const overRange: string[] = [];
+        need.forEach((v, k) => {
+            const b = boundsOf(k, v.hankSize);
+            if (b.max <= 0) { need.delete(k); full.push(`${v.base} ${v.hankSize}g`); return; }
             v.need = Math.min(b.max, Math.max(b.min, v.need), Math.floor(pairGrams / v.hankSize));
         });
         const deferred: string[] = [];
@@ -1114,11 +1227,11 @@ export function buildRestockPans(
             // two combos, exactly those two. A color that only sells on a
             // specialty base is planned in the shop's overall default-base mix.
             const mix = fillMix(colorway, opts, special).filter((m) => !opts.combos || opts.combos.includes(comboOf(m.base, m.hankSize)));
-            const cand = new Map<string, { key: string; base: string; hankSize: number; share: number; need: number; global: number; shelf: number }>();
+            const cand = new Map<string, { key: string; base: string; hankSize: number; share: number; need: number; global: number; shelf: number; min: number; max: number; over: number }>();
             const globalShare = new Map((opts.globalMix || []).map((m) => [`${m.base}||${m.hankSize}`, m.share]));
             const add = (base: string, hankSize: number, share: number) => {
                 const key = `${base}||${hankSize}`;
-                if (!cand.has(key)) cand.set(key, { key, base, hankSize, share, need: need.get(key)?.need || 0, global: globalShare.get(key) || 0, shelf: opts.stock?.get(key) || 0 });
+                if (!cand.has(key)) cand.set(key, { key, base, hankSize, share, need: need.get(key)?.need || 0, global: globalShare.get(key) || 0, shelf: opts.stock?.get(key) || 0, ...boundsOf(key, hankSize), over: dyeBounds(hankSize, opts.have ? opts.have(colorway, key) : 0, OVER_RANGE_SKEINS).max });
             };
             need.forEach((v) => add(v.base, v.hankSize, 0));
             mix.forEach((m) => { const c = cand.get(`${m.base}||${m.hankSize}`); if (c) c.share = m.share; else add(m.base, m.hankSize, m.share); });
@@ -1132,16 +1245,30 @@ export function buildRestockPans(
             const options = [...cand.values()];
             // Try with every kept need; if no combination fits, drop the least
             // urgent need and try again.
-            let opts2 = options;
-            for (;;) {
-                const solved = solvePairCounts(opts2, 2, capacity, opts.stockWeight || 0);
-                if (solved) { counts = solved.counts; split = solved.split; break; }
-                const needed = opts2.filter((o) => o.need > 0);
-                if (!needed.length) break;
-                const drop = needed[needed.length - 1];
-                deferred.push(`${drop.base} ${drop.hankSize}g`);
-                need.delete(drop.key);
-                opts2 = opts2.map((o) => (o.key === drop.key ? { ...o, need: 0 } : o));
+            // Within the restock range first (dropping the least urgent need
+            // for a later batch if that's what it takes); only if no full pair
+            // fits within the range at all, let sizes go up to
+            // OVER_RANGE_SKEINS past their max (needs kept, then dropped).
+            const attempt = (relax: boolean) => {
+                let opts2 = relax ? options.map((o) => ({ ...o, max: o.over })) : options;
+                const dropped: { key: string; label: string }[] = [];
+                for (;;) {
+                    const solved = solvePairCounts(opts2, 2, capacity, opts.stockWeight || 0);
+                    if (solved) return { solved, dropped };
+                    const needed = opts2.filter((o) => o.need > 0);
+                    if (!needed.length) return null;
+                    const drop = needed[needed.length - 1];
+                    dropped.push({ key: drop.key, label: `${drop.base} ${drop.hankSize}g` });
+                    opts2 = opts2.map((o) => (o.key === drop.key ? { ...o, need: 0 } : o));
+                }
+            };
+            const got = attempt(false) || (opts.noOver ? null : attempt(true));
+            if (got) {
+                counts = got.solved.counts; split = got.solved.split;
+                got.dropped.forEach((d) => { deferred.push(d.label); need.delete(d.key); });
+                options.forEach((o) => { const c = counts!.get(o.key) || 0; if (c > o.max) overRange.push(`+${c - o.max}× ${o.base} ${o.hankSize}g`); });
+            } else {
+                options.filter((o) => o.need > 0).forEach((o) => { deferred.push(`${o.base} ${o.hankSize}g`); need.delete(o.key); });
             }
         }
         if (!split) {
@@ -1196,6 +1323,8 @@ export function buildRestockPans(
                 notes: [
                     extra.length ? `Topped up to fill the pan (extra stock): ${extra.join(', ')}` : '',
                     deferred.length ? `Not this batch (one pair per color): ${deferred.join(', ')}` : '',
+                    full.length ? `Not dyed (already at the top of the restock range): ${full.join(', ')}` : '',
+                    overRange.length ? `Over the restock range to fill the pair: ${overRange.join(', ')}` : '',
                     otherCombo.length ? `Not this batch (only ${opts.combos!.map(comboName).join(' + ')} this batch): ${otherCombo.join(', ')}` : '',
                 ].filter(Boolean).join(' · '),
             });
@@ -1206,13 +1335,14 @@ export function buildRestockPans(
 
 /**
  * Choose skein counts for one colorway's pans: every base/size either 0 or
- * within SIZE_BOUNDS (needs already raised to the minimum are kept), totalling
+ * within its bounds (`min`/`max` from dyeBounds; else SIZE_BOUNDS) — needs
+ * already raised to the minimum are kept — totalling
  * exactly nPans × capacity, splittable into nPans exact pans, and as close as
  * possible to the color's sales mix (by grams; sizes it doesn't sell cost
  * extra, and fewer distinct base/sizes is slightly preferred).
  */
 export function solvePairCounts(
-    options: { key: string; base: string; hankSize: number; share: number; need: number; global?: number; shelf?: number }[],
+    options: { key: string; base: string; hankSize: number; share: number; need: number; global?: number; shelf?: number; min?: number; max?: number }[],
     nPans: number,
     capacity: number,
     shelfWeight = 0
@@ -1220,9 +1350,12 @@ export function solvePairCounts(
     const total = nPans * capacity;
     const opts = [...options].sort((a, b) => b.need - a.need || b.share - a.share || b.hankSize - a.hankSize);
     const values = opts.map((o) => {
-        const { min, max } = sizeBounds(o.hankSize);
+        const sb = sizeBounds(o.hankSize);
+        const max = o.max ?? sb.max;
+        const min = Math.max(1, o.min ?? sb.min);
         const out: number[] = [];
-        if (o.need > 0) { for (let c = Math.min(max, Math.max(min, o.need)); c <= max; c++) out.push(c); }
+        if (max <= 0 || min > max) out.push(0);
+        else if (o.need > 0) { for (let c = Math.min(max, Math.max(min, o.need)); c <= max; c++) out.push(c); }
         else { out.push(0); for (let c = min; c <= max; c++) out.push(c); }
         return out;
     });
@@ -1339,6 +1472,20 @@ export function planRestock(input: RestockPlanInput) {
             && (Number(y.hankSize) || sizeFromText(String(y.base || ''), ctx.sizeMappings) || 0) === hankSize);
     }));
     const adjust: { colorway: string; sessionName: string; date: string; base: string; hankSize: number; qty: number; soldOut?: boolean }[] = [];
+    // Dyed skeins of a color/base/size on hand + coming (Pipeline, planned
+    // sessions): the restock range (SIZE_BOUNDS) counts them, so a session
+    // dyes only what brings the total into range (dyeBounds).
+    const haveDyed = (colorway: string, combo: string) => {
+        const [b, h] = combo.split('||');
+        const k = comboKey(colorway, b, Number(h));
+        return (input.supply?.onHand.get(k) || 0) + (input.supply?.coming.get(k) || 0);
+    };
+    const planHave = new Map<string, number>();
+    const notePlanned = (pans: any[]) => pans.forEach((p: any) => (p.type === 'pan' ? p.yarns || [] : []).forEach((y: any) => {
+        const k = comboKey(p.colorway, y.base, Number(y.hankSize));
+        planHave.set(k, (planHave.get(k) || 0) + (Number(y.quantity) || 0));
+    }));
+    const boundsFor = (colorway: string, combo: string) => dyeBounds(Number(combo.split('||')[1]) || 0, haveDyed(colorway, combo));
     // Retired colors are never planned — under their current or any old name.
     const retired = (c: string) => isRetired(findRecipeByName(recipes, c));
     const chosen = input.suggestions
@@ -1350,9 +1497,10 @@ export function planRestock(input: RestockPlanInput) {
             const sess = sessionForCombo(s.colorway!, s.base!, s.hankSize!);
             if (!sess) return true;
             // This combo is already in that session (one pair per color per
-            // batch), so more of it waits for a later batch — at least the
-            // size's minimum (SIZE_BOUNDS).
-            const b = sizeBounds(s.hankSize!);
+            // batch), so more of it waits for a later batch — within what the
+            // restock range still allows (dyeBounds).
+            const b = boundsFor(s.colorway!, comboOf(s.base!, s.hankSize!));
+            if (b.max <= 0) return false;
             adjust.push({ colorway: s.colorway!, sessionName: sess.name, date: sess.date, base: s.base!, hankSize: s.hankSize!, qty: Math.min(b.max, Math.max(b.min, s.suggest)), soldOut: s.soldOut });
             return false;
         })
@@ -1389,12 +1537,20 @@ export function planRestock(input: RestockPlanInput) {
         isSpecialty: (b) => isSpecialtyBase(b, ctx.catalog),
         stock: new Map(shelfAtStart),
         stockWeight,
+        // Skeins earlier batches of this plan already dye count too, so a
+        // later batch never pushes a color past the top of its range.
+        have: (cw, combo) => haveDyed(cw, combo) + (planHave.get(comboKey(cw, ...combo.split('||') as [string, any])) || 0),
     };
     const itemsOf = (list: typeof base, c: string) => list.filter((x) => x.colorway === c);
+    // Colors only below the stock floor (every dye-next row is a floor row —
+    // no sales need): they share the reserved racks (RESERVED_STOCK_RACKS).
+    const salesNeed = new Set(input.suggestions.filter((s) => !s.belowMin).map((s) => s.colorway));
+    const floorOnly = (c: string) => !salesNeed.has(c) && !manual.includes(c) && input.suggestions.some((s) => s.colorway === c && s.belowMin);
     const candidates = (list: typeof base) =>
         [...new Set(list.map((c) => c.colorway))].map((c) => ({
             ...batchCandidate(c, itemsOf(list, c), restockOpts),
             textured: isTexturedColor(findRecipeByName(recipes, c)),
+            restock: floorOnly(c),
         }));
 
     // Next best sellers to fill free racks (fill on): best sellers with the
@@ -1403,6 +1559,9 @@ export function planRestock(input: RestockPlanInput) {
     // goes to the back of the line. Skips colorways already in this plan or
     // in an upcoming session.
     let fillerNames: string[] = [];
+    // Every active color, best sellers with the least stock first: tops up
+    // racks still free once fillers run out (a color may then be in two batches).
+    let rackFillNames: string[] = [];
     if (input.fill) {
         const taken = new Set([...base.map((c) => c.colorway), ...labByName.keys()]);
         for (const sess of input.sessions || []) {
@@ -1442,6 +1601,12 @@ export function planRestock(input: RestockPlanInput) {
         fillerNames.push(...recipes.map((r) => r.name!)
             .filter((c) => ok(c) && !sellers.has(c))
             .sort((a, b) => (have.get(a) || 0) - (have.get(b) || 0) || a.localeCompare(b)));
+        const active = (c: string) => c && !removed.has(c) && recipes.some((r) => r.name === c) && !retired(c);
+        const sellerNames = [...new Set([...byColorway(input.inWindow), ...byColorway(input.units)].map((a) => a.colorway!))].filter(active)
+            .sort((a, b) => byCover(a, b) || (sold.get(b) || 0) - (sold.get(a) || 0) || (allTime.get(b) || 0) - (allTime.get(a) || 0));
+        const sellerSet = new Set(sellerNames);
+        rackFillNames = [...sellerNames, ...recipes.map((r) => r.name!).filter((c) => active(c) && !sellerSet.has(c))
+            .sort((a, b) => (have.get(a) || 0) - (have.get(b) || 0) || a.localeCompare(b))];
     }
 
     // Which colorways share a batch (≤ MAX_COMBOS_PER_BATCH combos each), then
@@ -1461,20 +1626,26 @@ export function planRestock(input: RestockPlanInput) {
         return feasibleCache.get(key)!;
     };
     const pairCache = new Map<string, boolean>();
-    const canPair = (combos: string[], need: string, qty: number, capacity = TONAL_PAN_GRAMS) => {
-        const key = [...combos].sort().join('|') + '#' + need + '#' + qty + '@' + capacity;
+    const canPair = (combos: string[], need: string, qty: number, capacity = TONAL_PAN_GRAMS, colorway = '', strict = false) => {
+        const bds = combos.map((k) => (colorway ? boundsFor(colorway, k) : sizeBounds(Number(k.split('||')[1]))));
+        const key = (strict ? 'S' : '') + [...combos].sort().join('|') + '#' + need + '#' + qty + '@' + capacity + '#' + combos.map((k, i) => `${k}:${bds[i].min}-${bds[i].max}`).sort().join(',');
         if (!pairCache.has(key)) {
-            const opts = combos.map((k) => {
+            const opts = combos.map((k, i) => {
                 const [b, h] = k.split('||');
-                const bd = sizeBounds(Number(h));
-                return { key: k, base: b, hankSize: Number(h), share: 1, need: k === need ? Math.min(bd.max, Math.max(bd.min, qty)) : 0 };
+                const bd = bds[i];
+                return { key: k, base: b, hankSize: Number(h), share: 1, need: k === need ? Math.min(bd.max, Math.max(bd.min, qty)) : 0, min: bd.min, max: bd.max };
             });
-            pairCache.set(key, !!solvePairCounts(opts, 2, capacity));
+            // Fits within the range, or else with up to OVER_RANGE_SKEINS more.
+            pairCache.set(key, !!solvePairCounts(opts, 2, capacity) || (!strict && !!solvePairCounts(opts.map((x) => {
+                const h = x.hankSize;
+                const max = colorway ? dyeBounds(h, haveDyed(colorway, x.key), OVER_RANGE_SKEINS).max : sizeBounds(h).max + OVER_RANGE_SKEINS;
+                return { ...x, max };
+            }), 2, capacity)));
         }
         return pairCache.get(key)!;
     };
     const priorShare = new Map((restockOpts.globalMix || []).map((m) => [comboOf(m.base, m.hankSize), m.share]));
-    const { slots, noCombo } = assignBatches(
+    const { slots, noCombo, blocked } = assignBatches(
         candidates(base),
         candidates(fillerNames.map(asEmpty)),
         [...labByName.keys()],
@@ -1482,7 +1653,7 @@ export function planRestock(input: RestockPlanInput) {
         gradientDyes.length,
         !!input.forceBatch,
         {
-            allCombos, feasible, canPair, prior: (k) => priorShare.get(k) || 0,
+            allCombos, feasible, canPair, bounds: boundsFor, prior: (k) => priorShare.get(k) || 0,
             shelf: shelfAtStart, shelfWeight: stockWeight,
             texturedLabs: new Set([...labByName.entries()].filter(([, k]) => isTexturedColor(k)).map(([n]) => n)),
         }
@@ -1498,6 +1669,7 @@ export function planRestock(input: RestockPlanInput) {
     const built = slots.map((slot, bi) => {
         const list = slot.colorways.flatMap((c) => (fillerSet.has(c) ? [asEmpty(c)] : itemsOf(base, c)));
         const built = buildRestockPans(list, recipes, { ...restockOpts, combos: slot.combos });
+        notePlanned(built.pans);
         topUps += built.topUps;
         built.unplanned.forEach((c) => { if (!fillerSet.has(c)) unplanned.push(c); });
         extras.push(...slot.colorways.filter((c) => fillerSet.has(c) && built.pans.some((p) => p.colorway === c)));
@@ -1544,14 +1716,16 @@ export function planRestock(input: RestockPlanInput) {
         let best = { combos: have, got: eligible(have) };
         if (have.length < MAX_COMBOS_PER_BATCH) {
             for (const k of new Set(order.flatMap((c) => unmet(c).map((x) => comboOf(x.base, x.hankSize))))) {
-                if (have.includes(k) || !feasible([...have, k], TEXTURED_PAN_GRAMS)) continue;
+                if (have.includes(k)) continue;
                 const got = eligible([...have, k]);
-                if (got.some((c) => !texturedName(c)) && !feasible([...have, k], TONAL_PAN_GRAMS)) continue;
+                if (got.some((c) => texturedName(c)) && !feasible([...have, k], TEXTURED_PAN_GRAMS)) continue;
+                if (!feasible([...have, k], TONAL_PAN_GRAMS)) continue; // the batch's other racks are tonal
                 if (got.length > best.got.length) best = { combos: [...have, k], got };
             }
         }
         if (!best.got.length) continue;
         const add = buildRestockPans(best.got.flatMap((c) => unmet(c)), recipes, { ...restockOpts, combos: best.combos });
+        notePlanned(add.pans);
         topUps += add.topUps;
         const extra = add.pans.map((p) => ({ ...p, id: stamp + seq++ / 1000 }));
         if (!extra.length) continue;
@@ -1562,6 +1736,35 @@ export function planRestock(input: RestockPlanInput) {
         pans.push(...extra);
         b.repeats.push(...new Set(extra.map((p: any) => p.colorway)));
         b.load = sortPansInDyeOrder([...b.load, ...extra], recipes, input.inventory);
+    }
+    // Never leave a rack empty: racks still free take a top-up pair of the
+    // next color in line (rackFillNames) that can make a full pair on this
+    // batch's combos within its restock range.
+    for (const b of built) {
+        const inBatch = new Set(b.load.map((p: any) => p.colorway).filter(Boolean));
+        let room = b.slot.cap - inBatch.size;
+        if (room <= 0) continue;
+        const combos = combosOf(b.load);
+        let textured = 2 * [...inBatch].filter(texturedName).length;
+        const fill: any[] = [];
+        // Within the restock range first; only then may a pair go over.
+        for (const noOver of [true, false]) for (const c of rackFillNames) {
+            if (room <= 0) break;
+            if (inBatch.has(c)) continue;
+            if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
+            const add = buildRestockPans([asEmpty(c)], recipes, { ...restockOpts, combos: combos.length ? combos : undefined, noOver });
+            if (!add.pans.length) continue;
+            notePlanned(add.pans);
+            topUps += add.topUps;
+            fill.push(...add.pans.map((p) => ({ ...p, id: stamp + seq++ / 1000 })));
+            inBatch.add(c);
+            if (texturedName(c)) textured += 2;
+            if (!extras.includes(c)) extras.push(c);
+            room--;
+        }
+        if (!fill.length) continue;
+        pans.push(...fill);
+        b.load = sortPansInDyeOrder([...b.load, ...fill], recipes, input.inventory);
     }
     // Dye what's on the shelf first: batches your undyed yarn already covers
     // (after what planned sessions use) go first, in urgency order; the rest
@@ -1599,7 +1802,7 @@ export function planRestock(input: RestockPlanInput) {
     // Gradient trays go last in the oven order, one per batch while dyes need one.
     const batches = ordered.map((b, bi) => (b.slot.tray && dyes.length ? [...b.load, gradientTray(dyes.shift()!, trayYarn, bi)] : b.load));
     const repeats = ordered.map((b) => b.repeats);
-    return { pans, topUps, unplanned, batches, yarnShort, repeats, extras, manual, gradientDyes, labTests: [...labByName.keys()], adjust };
+    return { pans, topUps, unplanned, blocked, batches, yarnShort, repeats, extras, manual, gradientDyes, labTests: [...labByName.keys()], adjust };
 }
 
 

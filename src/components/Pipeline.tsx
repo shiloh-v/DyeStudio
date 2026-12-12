@@ -5,10 +5,11 @@ import { useFormGuard } from '../lib/useFormGuard';
 import { isStocked, isLoss, batchOutcome, batchColorName, splitOutcome, skeinsOf, OUTCOMES, type BatchOutcome } from '../lib/batches';
 import { confirmDialog, promptDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
-import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand } from '../lib/yarnMatch';
+import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand, canonicalYarnRef } from '../lib/yarnMatch';
 import { findLabelItem } from '../lib/roleMatch';
 import { scaleIngredients, ScaledAmounts } from '../lib/dyeScale';
-import { MissingPhotos, photosOf, SKEIN_PHOTO_LABELS } from './PanPhotos';
+import { MissingPhotos, photosOf } from './PanPhotos';
+import { missingPhotos, dyePhotoIndex } from '../lib/photoLabels';
 import { openPackingSlip } from '../lib/packingSlip';
 
 export function Pipeline({ batches, saveBatches, recipes, inventory, saveInventory, settings }) {
@@ -408,12 +409,17 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
     const lossYear = lossTotals(losses.filter(b => String(b.outcomeAt || '') >= lossYearAgo));
 
     const renderBatchCard = (batch, status) => {
-        // Get recipe image (either saved or look up from recipe)
-        let recipeImageUrl = batch.recipeImageUrl;
-        if (!recipeImageUrl && batch.recipeId) {
-            const recipe = recipes.find(r => r.id === parseInt(batch.recipeId));
-            recipeImageUrl = recipe?.photo; // Changed from imageUrl to photo
-        }
+        // Thumbnail: same pick as dye day (Dry Skeins on this batch's base + size,
+        // then its base, any Dry Skeins, Final Product, Pan Photo); else the image
+        // saved on the batch.
+        const recipe = batch.recipeId ? recipes.find(r => r.id === parseInt(batch.recipeId)) : null;
+        const recipePhotos = photosOf(recipe);
+        const pick = dyePhotoIndex(
+            recipePhotos,
+            batch.yarnDetails || [],
+            b => canonicalYarnRef(b, _yarnCatalog),
+        );
+        const recipeImageUrl = (pick >= 0 ? recipePhotos[pick].data : '') || batch.recipeImageUrl || recipe?.photo;
         
         return (
         <div key={batch.id} className={`p-3 rounded-lg border-2 status-${status} flex gap-3`}>
@@ -469,10 +475,14 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                     </div>
                 )}
                 
-            {/* Skeins are dry now — time for the skein photos */}
-            {status === 'ready' && batch.recipeId && (() => {
+            {/* Photo reminders: skein shots once dry (Ready), labeled shots once labeled */}
+            {(status === 'ready' || status === 'labeled') && batch.recipeId && (() => {
                 const recipe = recipes.find(r => r.id === parseInt(batch.recipeId));
-                return recipe ? <MissingPhotos photos={photosOf(recipe)} required={SKEIN_PHOTO_LABELS} compact /> : null;
+                if (!recipe) return null;
+                const missing = missingPhotos(photosOf(recipe), settings, status === 'ready' ? 'labeling' : 'labeled', {
+                    yarns: batch.yarnDetails || [], canonical: b => canonicalYarnRef(b, _yarnCatalog), colorType: recipe.colorType,
+                });
+                return <MissingPhotos missing={missing} compact />;
             })()}
 
             {batch.notes && (

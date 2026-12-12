@@ -1,3 +1,5 @@
+import { dyePhotoIndex } from './photoLabels';
+
 // Pans no longer store copies of photos (see stripPanPhotos in storage.ts), so
 // look them up from the live recipe / Color Lab sketch. Falls back to any copy
 // still embedded on an older pan that hasn't been re-saved yet.
@@ -26,8 +28,17 @@ export function panSource(pan: any, recipes: any[] = [], colorSketches: any[] = 
     return pan.recipe || pan.colorSketch || null;
 }
 
-/** Main photo for a pan thumbnail, or '' if none. */
-export function panMainPhoto(pan: any, recipes: any[] = [], colorSketches: any[] = []): string {
+/**
+ * Main photo for a pan thumbnail, or '' if none. With several labeled photos it
+ * picks by dyePhotoIndex: a Dry Skeins shot on the base + size this pan is dyeing
+ * first. `canonical` maps old supplier base names to your own (Yarn Bases).
+ */
+export function panMainPhoto(pan: any, recipes: any[] = [], colorSketches: any[] = [], canonical?: (b: string) => string): string {
     const src = panSource(pan, recipes, colorSketches);
-    return src?.photo || src?.photos?.[0]?.data || pan?.recipe?.photo || pan?.colorSketch?.photo || '';
+    const photos = (src?.photos || []).filter((p: any) => p?.data);
+    if (photos.length) {
+        const yarns = [...(pan?.yarns || []), ...(pan?.kitYarns || [])];
+        return photos[dyePhotoIndex(photos, yarns, canonical)].data;
+    }
+    return src?.photo || pan?.recipe?.photo || pan?.colorSketch?.photo || '';
 }

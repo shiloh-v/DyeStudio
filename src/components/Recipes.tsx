@@ -6,11 +6,13 @@ import { unitList } from '../lib/units';
 import { recipeDyeCost } from '../lib/dyeCost';
 import type { Recipe } from '../types';
 import { demandSummary } from '../lib/demandSummary';
-import { byColorway } from '../lib/demand';
+import { byColorway, comboLabel, type Suggestion } from '../lib/demand';
 import { aliasesAfterRename } from '../lib/recipeMatch';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
 import { RecipeHistory } from './RecipeHistory';
+import { photoLabelNames, isPerBase, isPerSize, coverPhotoIndex } from '../lib/photoLabels';
+import { sizeLabel } from '../lib/sizes';
 
 export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [], batches = [], kits = [], dyeSessions = [], gradients = [] }) {
     // Shopify sales per colorway (window set on Plan / Sales) for card badges + sorting.
@@ -21,8 +23,9 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
         const rank = new Map(recent.map((a, i) => [a.colorway, i + 1]));
         const recentUnits = new Map(recent.map((a) => [a.colorway, a.units]));
         const allTime = new Map(byColorway(D.units).map((a) => [a.colorway, a.units]));
-        const low = new Map<string, number>();
-        D.suggestions.forEach((s) => low.set(s.colorway!, Math.min(low.get(s.colorway!) ?? Infinity, s.weeksLeft)));
+        // Dye-next rows per colorway, one per base + size (already most urgent first).
+        const low = new Map<string, Suggestion[]>();
+        D.suggestions.forEach((s) => low.set(s.colorway!, [...(low.get(s.colorway!) || []), s]));
         return { label: D.win.label.toLowerCase(), rank, recentUnits, allTime, low };
     }, [sales, batches, recipes, kits, settings, inventory, dyeSessions, gradients]);
     const [showForm, setShowForm] = useState(false);
@@ -52,7 +55,19 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
         created: new Date().toISOString()
     });
 
-    const PHOTO_LABELS = ['Pan Photo', 'Dry Skeins', 'Final Product', 'Detail Shot', 'Skein Close-up', 'Work in Progress', 'Other'];
+    // Photo types come from Settings → Recipe Photo Types.
+    // Types limited to another color type (e.g. speckled-only) are left out.
+    const PHOTO_LABELS = photoLabelNames(settings, formData.colorType);
+    // Bases for per-base photos (e.g. Dry Skeins on each base), by your own names.
+    const PHOTO_BASES = (settings?.yarnBases || []).map(b => b.myName).filter(Boolean).sort();
+    // Skein sizes (grams) for per base + size photos: that base's sizes in Yarn
+    // Bases, plus your Size Mappings.
+    const photoSizes = (base?: string): number[] => {
+        const entry = (settings?.yarnBases || []).find(b => b.myName === base);
+        const fromBase = entry && (entry.weightUnit || 'g') === 'g' ? (entry.sizes || []).map(z => parseFloat(z.amount)) : [];
+        const mapped = (settings?.sizeMappings || []).map(m => parseFloat(m.grams));
+        return [...new Set([...fromBase, ...mapped].filter(g => g > 0))].sort((a, b) => b - a);
+    };
 
     // Get list of dyes from inventory
     const availableDyes = inventory
@@ -186,7 +201,10 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const addPhotoFiles = async (files: FileList | null) => {
         const dataUrls = await readImageFiles(files);
         if (dataUrls.length === 0) return;
-        setFormData(prev => appendPhotos(prev, dataUrls, i => PHOTO_LABELS[i] || 'Photo'));
+        setFormData(prev => {
+            const labels = photoLabelNames(settings, prev.colorType);
+            return appendPhotos(prev, dataUrls, i => labels[i] || 'Photo');
+        });
     };
 
     const handlePhotoUpload = (e) => {
@@ -205,6 +223,20 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const updatePhotoLabel = (photoId, newLabel) => {
         const updatedPhotos = (formData.photos || []).map(p => 
             p.id === photoId ? { ...p, label: newLabel } : p
+        );
+        setFormData({ ...formData, photos: updatedPhotos });
+    };
+
+    const updatePhotoBase = (photoId, base) => {
+        const updatedPhotos = (formData.photos || []).map(p =>
+            p.id === photoId ? { ...p, base: base || undefined } : p
+        );
+        setFormData({ ...formData, photos: updatedPhotos });
+    };
+
+    const updatePhotoSize = (photoId, size) => {
+        const updatedPhotos = (formData.photos || []).map(p =>
+            p.id === photoId ? { ...p, size: size ? parseFloat(size) : undefined } : p
         );
         setFormData({ ...formData, photos: updatedPhotos });
     };
@@ -624,10 +656,39 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
                                                     onChange={(e) => updatePhotoLabel(photo.id, e.target.value)}
                                                     className="w-full text-sm px-2 py-1 border rounded focus:ring-1 focus:ring-teal-500"
                                                 >
-                                                    {PHOTO_LABELS.map(label => (
+                                                    {/* Keep a label that was since renamed/removed in Settings selectable. */}
+                                                    {(PHOTO_LABELS.includes(photo.label) || !photo.label ? PHOTO_LABELS : [...PHOTO_LABELS, photo.label]).map(label => (
                                                         <option key={label} value={label}>{label}</option>
                                                     ))}
                                                 </select>
+                                                {isPerBase(settings, photo.label) && (
+                                                    <select
+                                                        value={photo.base || ''}
+                                                        onChange={(e) => updatePhotoBase(photo.id, e.target.value)}
+                                                        aria-label="Yarn base in this photo"
+                                                        className={`w-full text-sm px-2 py-1 mt-1 border rounded focus:ring-1 focus:ring-teal-500 ${photo.base ? '' : 'border-amber-400 bg-amber-50'}`}
+                                                    >
+                                                        <option value="">Which base?</option>
+                                                        {(photo.base && !PHOTO_BASES.includes(photo.base) ? [...PHOTO_BASES, photo.base] : PHOTO_BASES).map(b => (
+                                                            <option key={b} value={b}>{b}</option>
+                                                        ))}
+                                                    </select>
+                                                )}
+                                                {isPerSize(settings, photo.label) && (() => {
+                                                    const sizes = photoSizes(photo.base);
+                                                    const opts = photo.size && !sizes.includes(Number(photo.size)) ? [...sizes, Number(photo.size)] : sizes;
+                                                    return (
+                                                        <select
+                                                            value={photo.size ?? ''}
+                                                            onChange={(e) => updatePhotoSize(photo.id, e.target.value)}
+                                                            aria-label="Skein size in this photo"
+                                                            className={`w-full text-sm px-2 py-1 mt-1 border rounded focus:ring-1 focus:ring-teal-500 ${photo.size ? '' : 'border-amber-400 bg-amber-50'}`}
+                                                        >
+                                                            <option value="">Which size?</option>
+                                                            {opts.map(g => <option key={g} value={g}>{sizeLabel(g, settings)}</option>)}
+                                                        </select>
+                                                    );
+                                                })()}
                                                 <p className="text-xs text-gray-400 mt-1">#{index + 1} of {formData.photos.length}</p>
                                             </div>
                                             <div className="flex flex-col gap-1 flex-shrink-0">
@@ -725,21 +786,22 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
 function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
     const [expanded, setExpanded] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
-    const [photoIndex, setPhotoIndex] = useState(0);
-    
     // Build photos array from legacy or new format
     const photos = recipe.photos && recipe.photos.length > 0 
         ? recipe.photos 
         : recipe.photo 
             ? [{ id: 1, data: recipe.photo, label: 'Photo' }]
             : [];
+    // Opens on the cover photo (Dry Skeins on Luna DK, then Nova Fingering);
+    // ◀ ▶ still step through every photo.
+    const [photoIndex, setPhotoIndex] = useState(() => coverPhotoIndex(photos));
     const currentIdx = Math.min(photoIndex, photos.length - 1);
     const dyeCost = recipeDyeCost(recipe, inventory);
 
     return (
     <div className="bg-white rounded-lg card-shadow p-4">
         <div className="flex justify-between items-start mb-3">
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
                 {recipe.recipeId && (
                     <p className="text-xs font-semibold text-teal-600 mb-1">{recipe.recipeId}</p>
                 )}
@@ -753,11 +815,6 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                         <span className="bg-teal-50 text-teal-700 rounded px-1.5 py-0.5 font-medium" title={`Shopify sales: ${demand.recentUnits.get(recipe.name) || 0} skeins in the last ${demand.label}, ${demand.allTime.get(recipe.name)} all time`}>
                             🛍️ {demand.rank.has(recipe.name) ? `#${demand.rank.get(recipe.name)} · ` : ''}{demand.recentUnits.get(recipe.name) || 0} sold · {demand.label}
                         </span>
-                        {demand.low.has(recipe.name) && (
-                            <span className={`rounded px-1.5 py-0.5 font-medium ${demand.low.get(recipe.name) < 2 ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`} title="On the Dye next list (Dye → Plan)">
-                                🧪 Dye soon · {demand.low.get(recipe.name).toFixed(1)} wk left
-                            </span>
-                        )}
                     </div>
                 )}
                 <div className="flex gap-2 items-center mt-1 flex-wrap">
@@ -789,16 +846,39 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                 </button>
             </div>
         </div>
+        {demand?.low.has(recipe.name) && (() => {
+            const rows = demand.low.get(recipe.name)!;
+            const shown = rows.slice(0, 3);
+            const status = (s: Suggestion) => s.soldOut ? 'sold out'
+                : Number.isFinite(s.weeksLeft) ? `${s.weeksLeft.toFixed(1)} wk`
+                : s.belowMin ? `under min ${s.belowMin}` : 'low';
+            const tone = (s: Suggestion) => s.soldOut || s.weeksLeft < 2 ? 'text-red-600'
+                : Number.isFinite(s.weeksLeft) ? 'text-amber-700' : 'text-gray-600';
+            const tip = (s: Suggestion) => `${comboLabel(s.base!, s.hankSize!)}: ${s.onHand} on hand${s.coming ? `, ${s.coming} coming` : ''}`
+                + `${s.perWeek > 0 ? `, ${s.perWeek.toFixed(1)} sold/wk` : ''} → dye ${s.suggest} (Dye → Plan)`;
+            return (
+                <div className="-mt-1 mb-3 rounded bg-amber-50 border border-amber-200 px-2 py-1 text-xs" title={rows.map(tip).join('\n')}>
+                    <p className="font-medium text-gray-700">🧪 Dye soon</p>
+                    {shown.map((s) => (
+                        <div key={s.key} className="flex justify-between gap-2">
+                            <span className="text-gray-700 truncate min-w-0">{comboLabel(s.base!, s.hankSize!)}</span>
+                            <span className={`font-medium whitespace-nowrap tabular-nums ${tone(s)}`}>{status(s)}</span>
+                        </div>
+                    ))}
+                    {rows.length > shown.length && <p className="text-gray-500">+{rows.length - shown.length} more on Dye → Plan</p>}
+                </div>
+            );
+        })()}
 
         {/* Photo Gallery */}
         {photos.length > 0 && (
             <div className="mb-3">
+                {/* Whole photo at its own shape (vertical phone shots or horizontal), never cropped */}
                 <div className="relative">
                     <img 
                         src={photos[currentIdx].data} 
                         alt={photos[currentIdx].label || recipe.name} 
-                        className="rounded-lg w-full" 
-                        style={{maxHeight: '200px', objectFit: 'cover'}} 
+                        className="block mx-auto rounded-lg max-w-full" style={{maxHeight: '340px'}}
                     />
                     {photos.length > 1 && (
                         <React.Fragment>
@@ -823,7 +903,9 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                     ))}
                 </div>
                 {photos[currentIdx].label && photos[currentIdx].label !== 'Photo' && (
-                    <p className="text-xs text-center text-gray-500 mt-0.5">{photos[currentIdx].label}</p>
+                    <p className="text-xs text-center text-gray-500 mt-0.5">
+                        {photos[currentIdx].label}{photos[currentIdx].base ? ` · ${photos[currentIdx].base}` : ''}{photos[currentIdx].size ? ` ${photos[currentIdx].size}g` : ''}
+                    </p>
                 )}
             </div>
         )}

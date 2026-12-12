@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-type Photo = { id?: string | number; data: string; label?: string };
+type Photo = { id?: string | number; data: string; label?: string; base?: string; size?: number };
 
 // Every photo on a recipe/sketch (falls back to the legacy single `photo`).
 export function photosOf(src: { photos?: Photo[]; photo?: string } | null | undefined): Photo[] {
@@ -31,11 +31,11 @@ export function PanPhotos({ photos, alt }: { photos: Photo[]; alt?: string }) {
                         <img
                             src={p.data}
                             alt={p.label || alt}
-                            className="rounded-lg border-2 border-teal-300 shadow-md object-cover"
-                            style={{ width: photos.length === 1 ? '160px' : '150px', height: '150px' }}
+                            className="rounded-lg border-2 border-teal-300 shadow-md"
+                            style={{ height: '200px', width: 'auto', maxWidth: '300px', objectFit: 'contain' }}
                         />
-                        <p className="text-xs text-gray-600 mt-1 text-center truncate" style={{ maxWidth: '150px' }}>
-                            {showLabel(p) ? p.label : `Photo ${i + 1}`}
+                        <p className="text-xs text-gray-600 mt-1 text-center truncate" style={{ maxWidth: '150px', margin: '4px auto 0' }}>
+                            {showLabel(p) ? p.label + (p.base ? ` · ${p.base}` : '') + (p.size ? ` ${p.size}g` : '') : `Photo ${i + 1}`}
                         </p>
                     </button>
                 ))}
@@ -91,7 +91,7 @@ function PhotoViewer({ photos, start, alt, onClose }: { photos: Photo[]; start: 
         <div className="fixed inset-0 z-50 flex flex-col" style={{ background: 'rgba(0,0,0,0.95)' }} role="dialog" aria-modal="true">
             <div className="flex items-center justify-between px-4 py-3 text-white">
                 <span className="text-sm">
-                    {idx + 1} / {photos.length}{cur && showLabel(cur) ? ` · ${cur.label}` : ''}
+                    {idx + 1} / {photos.length}{cur && showLabel(cur) ? ` · ${cur.label}${cur.base ? ` · ${cur.base}` : ''}${cur.size ? ` ${cur.size}g` : ''}` : ''}
                 </span>
                 <button type="button" onClick={onClose} className="text-2xl leading-none px-3 py-1 rounded hover:bg-white/10" aria-label="Close">✕</button>
             </div>
@@ -125,22 +125,14 @@ function PhotoViewer({ photos, start, alt, onClose }: { photos: Photo[]; start: 
     );
 }
 
-// Photo types every color should have, split by when you can take them:
-// the pan photo on dye day, the skein shots once they're dry and ready for labels.
-export const PAN_PHOTO_LABELS = ['Pan Photo'];
-export const SKEIN_PHOTO_LABELS = ['Dry Skeins', 'Detail Shot', 'Skein Close-up'];
-
-export function missingPhotoLabels(photos: Photo[], required: string[]): string[] {
-    const have = new Set(photos.map(p => p.label));
-    return required.filter(l => !have.has(l));
-}
+// Which photo types to remind about (and when, and per base) is set in
+// Settings; see missingPhotos in lib/photoLabels.ts.
 
 const joinList = (xs: string[]) =>
     xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
 // Reminder box. `compact` is the one-line version for Pipeline cards.
-export function MissingPhotos({ photos, required, compact = false }: { photos: Photo[]; required: string[]; compact?: boolean }) {
-    const missing = missingPhotoLabels(photos, required);
+export function MissingPhotos({ missing, compact = false }: { missing: string[]; compact?: boolean }) {
     if (missing.length === 0) return null;
     if (compact) {
         return (

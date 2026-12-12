@@ -3,14 +3,15 @@ import { liveRecipe, currentColorName } from '../lib/recipeMatch';
 import { DateUtils, byPlannedDate } from '../lib/dates';
 import { confirmDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
-import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand } from '../lib/yarnMatch';
+import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand, canonicalYarnRef } from '../lib/yarnMatch';
 import { findDyeItem } from '../lib/dyeMatch';
 import { findLabelItem, findChemicalByRole } from '../lib/roleMatch';
 import { panAcidUsage, panCitricGrams, panUsesVinegar, chemSettings } from '../lib/chemicals';
 import { panDisposablesCost, panDisposableCounts, panSkeinCount, findDisposableItem, DISPOSABLE_ROLES } from '../lib/disposables';
 import { scaleIngredients, ScaledAmounts, needsSpeckleSplit } from '../lib/dyeScale';
 import { dyeGramsForPan } from '../lib/dyeUsage';
-import { PanPhotos, photosOf, MissingPhotos, PAN_PHOTO_LABELS } from './PanPhotos';
+import { PanPhotos, photosOf, MissingPhotos } from './PanPhotos';
+import { missingPhotos, dyePhotosFirst } from '../lib/photoLabels';
 import { panMainPhoto, panSource } from '../lib/panPhotos';
 import { sessionHasBatches, isSessionFinished } from '../lib/batches';
 
@@ -203,7 +204,7 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
     };
     // Thumbnail for a pan: the recipe/sketch photo if there is one, else a color
     // swatch derived from its dye (trays), else '' → caller shows an emoji tile.
-    const panPhoto = (pan) => panMainPhoto(pan, recipes, colorSketches);
+    const panPhoto = (pan) => panMainPhoto(pan, recipes, colorSketches, b => canonicalYarnRef(b, _yarnCatalog));
     const panSwatch = (pan) => {
         if (!pan) return '';
         if (pan.type === 'gradientTray') return findDyeItem(inventory, pan.gradientDye)?.color || '';
@@ -1278,13 +1279,24 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                                         </div>
                                     </div>
 
+                                    {/* Every photo, starting with the dye-day pick (Dry Skeins on this pan's base + size, ...) */}
                                     <PanPhotos
-                                        photos={photosOf(panSource(currentPan, recipes, colorSketches))}
+                                        photos={dyePhotosFirst(
+                                            photosOf(panSource(currentPan, recipes, colorSketches)),
+                                            [...(currentPan.yarns || []), ...(currentPan.kitYarns || [])],
+                                            b => canonicalYarnRef(b, _yarnCatalog),
+                                        )}
                                         alt={currentColorName(currentPan, recipes, colorSketches)}
                                     />
                                     {/* Only recipes have labeled photos (Color Lab sketches have one) */}
                                     {currentPan.type !== 'colorLab' && currentPan.recipeId && currentRecipe && (
-                                        <MissingPhotos photos={photosOf(currentRecipe)} required={PAN_PHOTO_LABELS} />
+                                        <MissingPhotos missing={missingPhotos(
+                                            photosOf(currentRecipe), settings, 'dyeDay', {
+                                                yarns: currentPan.yarns || [],
+                                                canonical: b => canonicalYarnRef(b, _yarnCatalog),
+                                                colorType: currentRecipe.colorType,
+                                            },
+                                        )} />
                                     )}
 
                                     {panNav()}
