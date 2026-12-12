@@ -7,9 +7,11 @@ import type { DemandSummary } from './demandSummary';
 import { byBase, byCombo, comboKey, daysAgo, isOneOffName, normText, resolveName, windowUnits, SOLD_OUT_MIN_YEAR_UNITS, type DemandContext, type Unit } from './demand';
 import { isCountable, isOwnBrand, lineRevenue, type InventorySnapshot } from './shopify';
 
-// Studio one-offs (Studio Improv / Seconds / Misfits, or any listing mapped
-// as a one-off): real stock with real value, but never part of dye planning.
-// A Studio-named listing mapped to "Ignore" before one-offs existed still counts.
+// Studio one-offs (Misfits, or any listing mapped as a one-off): real stock
+// with real value, but never part of dye planning. Studio Improv and Studio
+// Seconds aren't among them by default: they're colors (batches marked so in
+// the Pipeline), so they get normal rows. A Misfits listing mapped to "Ignore"
+// before one-offs existed still counts.
 export function isOneOff(name: string, ctx: DemandContext) {
     const r = resolveName(name, ctx);
     return r.kind === 'oneoff' || (r.kind === 'ignore' && isOneOffName(name));

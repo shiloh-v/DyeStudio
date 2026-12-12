@@ -528,7 +528,7 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                 <div className="text-xs">
                                     {res.kind === 'ignore' ? <span className="text-gray-500">Ignored (not yarn)</span>
                                         : res.kind === 'mixed' ? <span className={ok ? 'text-teal-700' : 'text-amber-700'}>→ Mixed colors · {res.base ? comboLabel(res.base, res.hankSize || 0) : 'base unknown'}{res.sizeAssumed ? ' (size assumed)' : ''} · {res.colorways?.length ? `split across ${res.colorways.map((c) => c.name).join(', ')}` : 'counts toward the base only'}</span>
-                                        : res.kind === 'oneoff' ? <span className="text-teal-700">→ Studio one-off (Improv / Seconds): counted in On hand, never planned for dyeing</span>
+                                        : res.kind === 'oneoff' ? <span className="text-teal-700">→ Studio one-off: counted in On hand, never planned for dyeing</span>
                                         : res.kind === 'kit' ? <span className="text-teal-700">→ Kit: {res.kitName}</span>
                                         : res.kind === 'colorway' ? <span className={ok ? 'text-teal-700' : 'text-amber-700'}>→ {res.colorway} · {res.base ? comboLabel(res.base, res.hankSize || 0) : 'base unknown'}{res.sizeAssumed ? ' (size assumed)' : ''}</span>
                                         : <span className="text-amber-700">Not matched</span>}
@@ -539,7 +539,9 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                         <option value="colorway">Colorway</option>
                                         <option value="kit">Kit / bundle</option>
                                         <option value="mixed">Base only (mixed colors)</option>
-                                        <option value="oneoff">Studio one-off (Improv / Seconds)</option>
+                                        <option value="improv">Studio Improv</option>
+                                        <option value="seconds">Studio Seconds</option>
+                                        <option value="oneoff">Studio one-off (Misfits)</option>
                                         <option value="ignore">Ignore (not yarn)</option>
                                     </select>
                                     {kind === 'colorway' && (

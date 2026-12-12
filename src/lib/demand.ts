@@ -12,13 +12,15 @@
 
 import type { Batch, Kit, Recipe, Settings, YarnBase } from '../types';
 import { canonicalYarnRef, matchesYarnBase } from './yarnMatch';
-import { isStocked, isSessionFinished } from './batches';
+import { isStocked, isSessionFinished, isLoss, batchOutcome, outcomeColorOfName, OUTCOMES, STUDIO_IMPROV } from './batches';
 import { isCountable, isOwnBrand, lineRevenue, type SaleLine, type InventorySnapshot } from './shopify';
 import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
 
 export interface ShopifyMapping {
-    kind?: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore';
+    // 'improv' / 'seconds' = sold as the Studio Improv / Studio Seconds color
+    // (for listings whose name doesn't say so; ones that do match automatically).
+    kind?: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore' | 'improv' | 'seconds';
     recipeId?: number;
     recipeIds?: number[]; // 'mixed': colorways the sales are spread across (none = base only)
     kitId?: number;
@@ -122,23 +124,35 @@ function autoBase(text: string, catalog: YarnBase[]): YarnBase | undefined {
     return byWeight.length === 1 ? byWeight[0] : undefined;
 }
 
-// Studio one-offs (Studio Improv, Studio Seconds, Misfits): one-of-a-kind
+// Studio one-offs (Misfits, or any listing mapped as a one-off): one-of-a-kind
 // skeins sold under a single listing per base. Real stock with real value,
-// but never part of dye planning.
-const ONE_OFF = /\bstudio\s+(improv|seconds?|misfits?)\b/i;
+// but never part of dye planning. Studio Improv and Studio Seconds aren't
+// one-offs by default: they're colors (batches marked so in the Pipeline).
+const ONE_OFF = /\bstudio\s+misfits?\b/i;
 export const isOneOffName = (name: string) => ONE_OFF.test(name || '');
 
 /** Resolve a Shopify line name (orders) or variant name (inventory). */
 export function resolveName(name: string, ctx: DemandContext): Resolved {
     const key = normText(name);
     const m = ctx.map[key] || {};
-    if (m.kind === 'ignore') return { kind: 'ignore', manual: true };
+
+    // Studio Improv and Studio Seconds are tracked as colors of their own (no
+    // recipe): skeins marked so in the Pipeline are stocked under them, so
+    // their sales count against them. A listing named that way matches even if
+    // it was mapped to Ignore before; any other mapping (colorway, kit, base
+    // only, one-off) still wins.
+    const outcomeColor = m.kind === 'improv' ? STUDIO_IMPROV
+        : m.kind === 'seconds' ? OUTCOMES.seconds.label
+        : !m.kind || m.kind === 'ignore' ? outcomeColorOfName(name) : null;
+    if (!outcomeColor && m.kind === 'ignore') return { kind: 'ignore', manual: true };
     if (m.kind === 'oneoff') return { kind: 'oneoff', manual: true };
     if (!m.kind && isOneOffName(name)) return { kind: 'oneoff' };
 
     let out: Resolved = { kind: 'unknown' };
 
-    if (m.kind === 'kit' && m.kitId != null) {
+    if (outcomeColor) {
+        out = { kind: 'colorway', colorway: outcomeColor, ...(m.kind === 'improv' || m.kind === 'seconds' ? { manual: true } : {}) };
+    } else if (m.kind === 'kit' && m.kitId != null) {
         const kit = ctx.kits.find((k) => Number(k.id) === Number(m.kitId));
         if (kit) out = { kind: 'kit', kitId: kit.id, kitName: kit.name, manual: true };
     } else if (m.kind === 'mixed') {
@@ -340,6 +354,8 @@ export function monthlyUnits(units: Unit[], months: string[], colorway?: string)
 // ---------- Supply (on hand + in progress) ----------
 
 function batchColorway(b: Batch, recipes: Recipe[]): string {
+    const o = batchOutcome(b);
+    if (o === 'improv' || o === 'seconds') return OUTCOMES[o].label;
     const r = b.recipeId != null ? recipes.find((x) => String(x.id) === String(b.recipeId)) : undefined;
     return r?.name || b.recipeName || b.colorway || '';
 }
@@ -348,7 +364,7 @@ function batchColorway(b: Batch, recipes: Recipe[]): string {
 function batchSkeins(batches: Batch[], ctx: DemandContext, pred: (b: Batch) => boolean) {
     const out = new Map<string, { qty: number; firstDate: string }>();
     for (const b of batches || []) {
-        if (!pred(b)) continue;
+        if (!pred(b) || isLoss(b)) continue; // written-off skeins are neither stock nor coming
         const cw = batchColorway(b, ctx.recipes);
         if (!cw) continue;
         const date = b.soldDate || b.startDate || '';
@@ -645,6 +661,7 @@ export function costLookup(batches: Batch[], ctx: DemandContext) {
         v.sum += c; v.n++; m.set(k, v);
     };
     for (const b of batches || []) {
+        if (isLoss(b)) continue; // what sold skeins cost, not what was written off
         const cw = batchColorway(b, ctx.recipes);
         const details = (b.costBreakdown as any)?.skeinDetails;
         if (Array.isArray(details) && details.length) {

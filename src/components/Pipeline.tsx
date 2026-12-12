@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { currentColorName } from '../lib/recipeMatch';
 import { DateUtils } from '../lib/dates';
 import { useFormGuard } from '../lib/useFormGuard';
-import { isStocked } from '../lib/batches';
+import { isStocked, isLoss, batchOutcome, batchColorName, splitOutcome, skeinsOf, OUTCOMES, type BatchOutcome } from '../lib/batches';
 import { confirmDialog, promptDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
 import { findYarnBaseItem as _findYarnBaseItem, findBallBand as _findBallBand, canonicalYarnRef } from '../lib/yarnMatch';
@@ -110,7 +110,7 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
         const pending = batchesToStock.filter(hasUnusedNotes);
         if (pending.length === 0) return true;
         const list = pending
-            .map(b => `• ${currentColorName(b, recipes)}${b.batchId ? ` (${b.batchId})` : ''}:\n   ${b.batchNotes.trim()}`)
+            .map(b => `• ${batchColorName(b, recipes)}${b.batchId ? ` (${b.batchId})` : ''}:\n   ${b.batchNotes.trim()}`)
             .join('\n\n');
         return confirmDialog({
             title: 'Use the batch notes first',
@@ -125,6 +125,49 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
     const markNotesUsed = (id) => {
         const at = new Date().toISOString();
         saveBatches(batches.map(b => b.id === id ? { ...b, notesUsedAt: at } : b));
+    };
+
+    // Skeins that don't sell as their color: Studio Improv (didn't turn out /
+    // playing around), Studio Seconds (visual oopsies, discounted) or a Loss
+    // (too tangled — written off). Pick how many of each yarn; all of them
+    // marks the batch, some of them splits those skeins into their own batch
+    // so the rest still count as the recipe's color.
+    const [outcomeFor, setOutcomeFor] = useState<any>(null);
+    const [outcomeKind, setOutcomeKind] = useState<BatchOutcome>('improv');
+    const [outcomeQty, setOutcomeQty] = useState<string[]>([]);
+    const [outcomeNote, setOutcomeNote] = useState('');
+    const outcomeLines = (b) => (b?.yarnDetails?.length
+        ? b.yarnDetails.map(y => ({ label: `${y.base} ${y.hankSize}g`, max: parseInt(y.quantity) || 0 }))
+        : [{ label: 'Skeins', max: parseInt(b?.skeins) || 0 }]);
+    const openOutcome = (b) => {
+        setOutcomeFor(b);
+        // Still wet or in the pot → most likely a loss; dry → improv.
+        setOutcomeKind(['dyeing', 'drying'].includes(b.status) ? 'loss' : 'improv');
+        setOutcomeQty(outcomeLines(b).map(l => String(l.max)));
+        setOutcomeNote('');
+    };
+    const saveOutcome = async () => {
+        const b = outcomeFor;
+        const qty = outcomeLines(b).map((l, i) => Math.max(0, Math.min(l.max, parseInt(outcomeQty[i]) || 0)));
+        const note = outcomeNote.trim();
+        const result = splitOutcome(b, outcomeKind, qty, Date.now(),
+            batches.map(x => String(x.batchId || '')).filter(Boolean), note ? { outcomeNote: note } : {});
+        if (!result) { toast('Pick at least one skein', 'error'); return; }
+        if (!(await saveBatches(batches.flatMap(x => x.id === b.id ? result : [x])))) return;
+        setOutcomeFor(null);
+        const moved = qty.reduce((s, n) => s + n, 0);
+        const what = outcomeKind === 'loss' ? 'written off as a loss' : `now ${OUTCOMES[outcomeKind].label}`;
+        toast(`${moved} skein${moved === 1 ? '' : 's'} of ${currentColorName(b, recipes)} ${what}`
+            + (result.length > 1 && result[1].batchId ? ` (${result[1].batchId})` : ''), 'success');
+    };
+    const clearOutcome = async (b) => {
+        const o = batchOutcome(b);
+        if (!o) return;
+        const message = o === 'loss'
+            ? `Put these ${skeinsOf(b)} skeins of ${currentColorName(b, recipes)} back on the board? They'll no longer count as a loss.`
+            : `Sell these skeins as ${currentColorName(b, recipes)} again instead of ${OUTCOMES[o].label}?`;
+        if (!(await confirmDialog({ message, confirmText: 'Undo' }))) return;
+        saveBatches(batches.map(x => x.id === b.id ? { ...x, outcome: null, outcomeAt: null, outcomeNote: null } : x));
     };
 
     const updateStatus = async (id, newStatus, oldStatus) => {
@@ -147,8 +190,8 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
             }
             
             const promptMessage = suggestedPrice > 0
-                ? `Enter expected list price for "${currentColorName(batch, recipes)}" (${batch.skeins} skeins):\n\nSuggested price: $${suggestedPrice.toFixed(2)} (based on typical prices)`
-                : `Enter expected list price for "${currentColorName(batch, recipes)}" (${batch.skeins} skeins):`;
+                ? `Enter expected list price for "${batchColorName(batch, recipes)}" (${batch.skeins} skeins):\n\nSuggested price: $${suggestedPrice.toFixed(2)} (based on typical prices)`
+                : `Enter expected list price for "${batchColorName(batch, recipes)}" (${batch.skeins} skeins):`;
 
             const salePrice = await promptDialog({ title: 'List price', message: promptMessage, defaultValue: suggestedPrice > 0 ? suggestedPrice.toFixed(2) : '', inputType: 'number', confirmText: 'Stock it' });
             if (salePrice === null) return; // User cancelled
@@ -202,7 +245,7 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
     };
 
     const moveAllBatches = async (fromStatus, toStatus) => {
-        const fromBatch = (b) => fromStatus === 'stocked' ? isStocked(b) : b.status === fromStatus;
+        const fromBatch = (b) => !isLoss(b) && (fromStatus === 'stocked' ? isStocked(b) : b.status === fromStatus);
         const batchesToMove = batches.filter(fromBatch);
 
         if (batchesToMove.length === 0) {
@@ -341,9 +384,10 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
     // Most recently moved on top; batches moved together (same timestamp)
     // then run in ascending batch-number order. Stocked also catches legacy
     // 'sold' batches (pre-migration).
+    // Losses are written off: they leave the board (see the Losses list).
     const batchesIn = (status) => (status === 'stocked'
-        ? batches.filter(isStocked)
-        : batches.filter(b => b.status === status)
+        ? batches.filter(b => isStocked(b) && !isLoss(b))
+        : batches.filter(b => b.status === status && !isLoss(b))
     ).slice().sort((a, b) => recency(b) - recency(a) || batchNum(a) - batchNum(b));
 
     const [showArchive, setShowArchive] = useState(false);
@@ -351,8 +395,18 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
     const stocked = batchesIn('stocked');
     const archiveQ = archiveQuery.trim().toLowerCase();
     const archiveShown = archiveQ
-        ? stocked.filter(b => `${currentColorName(b, recipes)} ${b.batchId || ''}`.toLowerCase().includes(archiveQ))
+        ? stocked.filter(b => `${batchColorName(b, recipes)} ${currentColorName(b, recipes)} ${b.batchId || ''}`.toLowerCase().includes(archiveQ))
         : stocked;
+
+    const [showLosses, setShowLosses] = useState(false);
+    const losses = batches.filter(isLoss).slice().sort((a, b) => String(b.outcomeAt || '').localeCompare(String(a.outcomeAt || '')));
+    const lossYearAgo = new Date(Date.now() - 365 * 86400000).toISOString();
+    const lossTotals = (list) => ({
+        skeins: list.reduce((s, b) => s + skeinsOf(b), 0),
+        cost: list.reduce((s, b) => s + (Number(b.totalCost) || 0), 0),
+    });
+    const lossAll = lossTotals(losses);
+    const lossYear = lossTotals(losses.filter(b => String(b.outcomeAt || '') >= lossYearAgo));
 
     const renderBatchCard = (batch, status) => {
         // Thumbnail: same pick as dye day (Dry Skeins on this batch's base + size,
@@ -386,11 +440,19 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                     checked={picked.has(batch.id)}
                     onChange={() => togglePicked(batch.id)}
                     className="mt-1 h-5 w-5 flex-shrink-0 accent-teal-600 cursor-pointer"
-                    aria-label={`Add ${currentColorName(batch, recipes)} to the packing slip`}
+                    aria-label={`Add ${batchColorName(batch, recipes)} to the packing slip`}
                 />
             )}
             <div className="flex-1">
-                <div className="font-medium text-sm mb-1">{currentColorName(batch, recipes)}</div>
+                {batchOutcome(batch) ? (
+                    <div className="mb-1">
+                        <span className="font-medium text-sm">{OUTCOMES[batchOutcome(batch)!].emoji} {OUTCOMES[batchOutcome(batch)!].label}</span>
+                        <div className="text-xs text-gray-500">dyed as {currentColorName(batch, recipes)}</div>
+                        {batch.outcomeNote && <div className="text-xs text-gray-500 italic">{batch.outcomeNote}</div>}
+                    </div>
+                ) : (
+                    <div className="font-medium text-sm mb-1">{currentColorName(batch, recipes)}</div>
+                )}
                 {batch.batchId && (
                     <div className="text-xs text-gray-500 mb-1">ID: {batch.batchId}</div>
                 )}
@@ -524,6 +586,28 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                 </details>
             )}
 
+            {/* Didn't turn out: Studio Improv / Seconds (usually decided at
+                labeling) or a Loss (can happen at any stage). */}
+            <div className="mb-1">
+                {batchOutcome(batch) ? (
+                    <button
+                        onClick={() => clearOutcome(batch)}
+                        className="text-xs px-2 py-1 bg-white border border-gray-300 rounded hover:bg-gray-50 text-gray-600"
+                        title={`Sell these skeins as ${currentColorName(batch, recipes)} again`}
+                    >
+                        ↩ Not {OUTCOMES[batchOutcome(batch)!].label}
+                    </button>
+                ) : (
+                    <button
+                        onClick={() => openOutcome(batch)}
+                        className="text-xs px-2 py-1 bg-fuchsia-50 border border-fuchsia-200 rounded hover:bg-fuchsia-100 text-fuchsia-800"
+                        title="Some or all of these skeins didn't turn out: sell them as Studio Improv or Studio Seconds, or write them off as a loss"
+                    >
+                        🎲 Improv · Seconds · Loss
+                    </button>
+                )}
+            </div>
+
             <div className="flex gap-1 mt-2">
                 {statuses.map(s => {
                     if (s === status) return null;
@@ -592,6 +676,61 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                     <button onClick={stopPicking} className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-50 font-medium">
                         Done
                     </button>
+                </div>
+            )}
+
+            {outcomeFor && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" onClick={() => setOutcomeFor(null)}>
+                    <div className="bg-white rounded-lg card-shadow p-6 max-w-md w-full max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                        <h3 className="text-lg font-semibold mb-1">Didn't turn out?</h3>
+                        <p className="text-sm text-gray-600 mb-3">
+                            <strong>{currentColorName(outcomeFor, recipes)}</strong>{outcomeFor.batchId ? ` (${outcomeFor.batchId})` : ''}
+                        </p>
+                        <div className="space-y-2 mb-4" role="radiogroup">
+                            {(Object.keys(OUTCOMES) as BatchOutcome[]).map(k => (
+                                <label key={k} className={`flex gap-3 items-start p-2 rounded-lg border cursor-pointer ${outcomeKind === k ? 'border-fuchsia-400 bg-fuchsia-50' : 'border-gray-200 hover:bg-gray-50'}`}>
+                                    <input type="radio" name="outcome" checked={outcomeKind === k} onChange={() => setOutcomeKind(k)} className="mt-1 accent-fuchsia-700" />
+                                    <span>
+                                        <span className="block text-sm font-medium">{OUTCOMES[k].emoji} {OUTCOMES[k].label}</span>
+                                        <span className="block text-xs text-gray-500">{OUTCOMES[k].help}</span>
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                        <p className="text-sm text-gray-700 mb-2">How many skeins? The rest stay {currentColorName(outcomeFor, recipes)}.</p>
+                        <div className="space-y-2 mb-4">
+                            {outcomeLines(outcomeFor).map((l, i) => (
+                                <label key={i} className="flex items-center justify-between gap-3 text-sm">
+                                    <span className="text-gray-700">{l.label}</span>
+                                    <span className="flex items-center gap-2">
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            max={l.max}
+                                            value={outcomeQty[i] ?? ''}
+                                            onChange={(e) => setOutcomeQty(q => q.map((v, j) => j === i ? e.target.value : v))}
+                                            className="w-20 px-2 py-1 border rounded focus:ring-2 focus:ring-teal-500 text-right"
+                                        />
+                                        <span className="text-gray-500 w-12">of {l.max}</span>
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                        <label className="block text-sm text-gray-700 mb-1">What happened? <span className="text-gray-400">(optional)</span></label>
+                        <input
+                            type="text"
+                            value={outcomeNote}
+                            onChange={(e) => setOutcomeNote(e.target.value)}
+                            placeholder={outcomeKind === 'loss' ? 'e.g. too tangled' : outcomeKind === 'seconds' ? 'e.g. dye spots' : 'e.g. colors muddied'}
+                            className="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-teal-500 mb-4"
+                        />
+                        <div className="flex justify-end gap-2">
+                            <button onClick={() => setOutcomeFor(null)} className="px-4 py-2 rounded-lg text-gray-700 hover:bg-gray-100">Cancel</button>
+                            <button onClick={saveOutcome} className={`${outcomeKind === 'loss' ? 'bg-red-600 hover:bg-red-700' : 'bg-fuchsia-700 hover:bg-fuchsia-800'} text-white px-4 py-2 rounded-lg font-medium`}>
+                                {outcomeKind === 'loss' ? 'Write off' : `Mark as ${OUTCOMES[outcomeKind].label}`}
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
 
@@ -811,6 +950,63 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                             {archiveShown.length === 0 && (
                                 <div className="text-center py-4 text-gray-400 text-sm">No stocked batches match.</div>
                             )}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Losses — written-off skeins and what they cost */}
+            {losses.length > 0 && (
+                <div className="bg-white rounded-lg card-shadow border border-gray-200">
+                    <button
+                        onClick={() => setShowLosses(v => !v)}
+                        className="w-full flex flex-wrap items-center justify-between gap-2 p-4 text-left bg-transparent"
+                        aria-expanded={showLosses}
+                    >
+                        <span className="font-semibold text-gray-900">
+                            {showLosses ? '▾' : '▸'} 🗑️ Losses
+                            <span className="ml-2 text-sm font-normal text-gray-500">
+                                past 12 months: {lossYear.skeins} skein{lossYear.skeins === 1 ? '' : 's'} · ${lossYear.cost.toFixed(2)}
+                            </span>
+                        </span>
+                        <span className="bg-gray-100 text-gray-700 px-2 py-1 rounded-full text-sm font-medium">{losses.length}</span>
+                    </button>
+                    {showLosses && (
+                        <div className="px-4 pb-4 overflow-x-auto">
+                            <table className="w-full text-sm">
+                                <thead>
+                                    <tr className="text-left text-xs text-gray-500 border-b">
+                                        <th className="py-2 pr-3 font-medium">Date</th>
+                                        <th className="py-2 pr-3 font-medium">Color</th>
+                                        <th className="py-2 pr-3 font-medium">Why</th>
+                                        <th className="py-2 pr-3 font-medium text-right">Skeins</th>
+                                        <th className="py-2 pr-3 font-medium text-right">Cost</th>
+                                        <th className="py-2"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {losses.map(b => (
+                                        <tr key={b.id} className="border-b border-gray-100">
+                                            <td className="py-2 pr-3 whitespace-nowrap text-gray-600">{b.outcomeAt ? DateUtils.formatDate(String(b.outcomeAt).slice(0, 10)) : '—'}</td>
+                                            <td className="py-2 pr-3">{currentColorName(b, recipes)}{b.batchId ? <span className="text-xs text-gray-400 ml-1">{b.batchId}</span> : null}</td>
+                                            <td className="py-2 pr-3 text-gray-600">{b.outcomeNote || ''}</td>
+                                            <td className="py-2 pr-3 text-right tabular-nums">{skeinsOf(b)}</td>
+                                            <td className="py-2 pr-3 text-right tabular-nums">${(Number(b.totalCost) || 0).toFixed(2)}</td>
+                                            <td className="py-2 text-right">
+                                                <button onClick={() => clearOutcome(b)} className="text-xs text-gray-500 hover:underline" title="Not a loss after all: put it back on the board">Undo</button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                                <tfoot>
+                                    <tr className="font-medium">
+                                        <td className="pt-2 pr-3" colSpan={3}>All time</td>
+                                        <td className="pt-2 pr-3 text-right tabular-nums">{lossAll.skeins}</td>
+                                        <td className="pt-2 pr-3 text-right tabular-nums">${lossAll.cost.toFixed(2)}</td>
+                                        <td></td>
+                                    </tr>
+                                </tfoot>
+                            </table>
                         </div>
                     )}
                 </div>
