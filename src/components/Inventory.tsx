@@ -70,6 +70,7 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
     }, [sales, batches, recipes, kits, settings, inventory, dyeSessions, gradients, colorSketches]);
     const [showForm, setShowForm] = useState(false);
     const [showReceive, setShowReceive] = useState(false);
+    const [showLogOrder, setShowLogOrder] = useState(false);
     const [editingId, setEditingId] = useState(null);
     // "Fill from Yarn Base catalog" picker (UI only — fills existing fields).
     const yarnBases = settings?.yarnBases || [];
@@ -374,7 +375,14 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
         <div className="space-y-6">
             <div className="flex flex-wrap justify-between items-center gap-3">
                 <h2 className="text-2xl font-bold text-gray-900">Inventory Management</h2>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                <button
+                    onClick={() => setShowLogOrder(true)}
+                    className="bg-white text-teal-700 border border-teal-600 px-4 py-2 rounded-lg hover:bg-teal-50 transition-colors font-medium whitespace-nowrap"
+                    title="Put several items on order at once, so the order lists stop asking for them"
+                >
+                    📝 Log an order
+                </button>
                 <button
                     onClick={() => setShowReceive(true)}
                     className="bg-white text-teal-700 border border-teal-600 px-4 py-2 rounded-lg hover:bg-teal-50 transition-colors font-medium whitespace-nowrap"
@@ -392,6 +400,9 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
 
             {showReceive && (
                 <ReceiveShipment inventory={inventory} saveInventory={saveInventory} onClose={() => setShowReceive(false)} />
+            )}
+            {showLogOrder && (
+                <ReceiveShipment mode="order" inventory={inventory} saveInventory={saveInventory} onClose={() => setShowLogOrder(false)} />
             )}
 
             {/* Yarn to order (Shopify demand) */}
