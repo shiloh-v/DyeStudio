@@ -1835,39 +1835,128 @@ export function planRestock(input: RestockPlanInput) {
         b.repeats.push(...new Set(extra.map((p: any) => p.colorway)));
         b.load = sortPansInDyeOrder([...b.load, ...extra], recipes, input.inventory);
     }
-    // Never leave a rack empty: racks still free take a top-up pair of the
-    // next color in line (rackFillNames) that can make a full pair on this
-    // batch's combos within its restock range.
-    for (const b of built) {
-        const inBatch = new Set(b.load.map((p: any) => p.colorway).filter(Boolean));
-        let room = b.slot.cap - inBatch.size;
-        if (room <= 0) continue;
-        const combos = combosOf(b.load);
-        let textured = 2 * [...inBatch].filter(texturedName).length;
-        const fill: any[] = [];
-        // Within the restock range first; only then may a pair go over.
-        // Then, as a last resort, a little further over (least over first,
-        // up to RACK_FILL_MAX_OVER) rather than leave a rack empty.
-        const levels: { noOver: boolean; over?: number }[] = [{ noOver: true }];
-        for (let over = OVER_RANGE_SKEINS; over <= RACK_FILL_MAX_OVER; over++) levels.push({ noOver: false, over });
-        for (const lv of levels) for (const c of rackFillNames) {
-            if (room <= 0) break;
-            if (inBatch.has(c)) continue;
-            if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
-            const add = buildRestockPans([asEmpty(c)], recipes, { ...restockOpts, combos: combos.length ? combos : undefined, ...lv });
-            if (!add.pans.length) continue;
-            notePlanned(add.pans);
-            topUps += add.topUps;
-            fill.push(...add.pans.map((p) => ({ ...p, id: stamp + seq++ / 1000 })));
-            inBatch.add(c);
-            if (texturedName(c)) textured += 2;
-            if (!extras.includes(c)) extras.push(c);
-            room--;
+    // Never leave a rack empty. Racks still free take top-up pairs of the
+    // next colors in line (rackFillNames) on the batch's combos: within the
+    // restock range first, then least over first. If the batch's combos can't
+    // fill every rack that way, it switches to the combos (any one or two
+    // base/sizes in Plan with) that can, keeping as many of its colors as
+    // possible; colors that don't fit the new combos move to a new batch,
+    // which fills the same way.
+    const overLevels = (max: number) => {
+        const out: { noOver: boolean; over?: number }[] = [{ noOver: true }];
+        for (let over = OVER_RANGE_SKEINS; over <= max; over++) out.push({ noOver: false, over });
+        return out;
+    };
+    const comboSets: string[][] = [];
+    allCombos.forEach((x, i) => {
+        comboSets.push([x]);
+        allCombos.slice(i + 1).forEach((y) => comboSets.push([x, y]));
+    });
+    const pairOf = (p: any) => (p.yarns || []).map((y: any) => [comboKey(p.colorway, y.base, Number(y.hankSize)), Number(y.quantity) || 0] as [string, number]);
+    const unnote = (ps: any[]) => ps.forEach((p: any) => (p.type === 'pan' ? pairOf(p) : []).forEach(([k, q]: [string, number]) => planHave.set(k, (planHave.get(k) || 0) - q)));
+    const fillTrial = (colors: string[], fixed: any[] | null, labCount: number, texturedLabs: number, combos: string[], cap: number, maxOver: number) => {
+        const stock = new Map(restockOpts.stock);
+        const local = new Map<string, number>();
+        const opts: RestockOptions = {
+            ...restockOpts, stock, combos,
+            have: (cw, k) => restockOpts.have!(cw, k) + (local.get(comboKey(cw, ...k.split('||') as [string, any])) || 0),
+        };
+        const note = (ps: any[]) => ps.forEach((p: any) => (p.type === 'pan' ? pairOf(p) : []).forEach(([k, q]: [string, number]) => local.set(k, (local.get(k) || 0) + q)));
+        const out: any[] = [];
+        const kept: string[] = [];
+        const dropped: string[] = [];
+        const fills: string[] = [];
+        let textured = texturedLabs, room = cap - labCount, tops = 0, over = 0;
+        if (fixed) {
+            note(fixed);
+            out.push(...fixed);
+            kept.push(...new Set(fixed.map((p: any) => p.colorway)));
+            room -= kept.length;
+            textured += 2 * kept.filter(texturedName).length;
+        } else {
+            for (const c of colors) {
+                if (room <= 0 || (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH)) { dropped.push(c); continue; }
+                const items = fillerSet.has(c) || !itemsOf(base, c).length ? [asEmpty(c)] : itemsOf(base, c);
+                // A color dyed for what it needs goes where those sizes are dyed.
+                const needs = items.filter((x) => x.qty > 0 && x.base && x.hankSize && isPlannedCombo(x.base, x.hankSize, ctx.catalog));
+                if (needs.length && !needs.some((x) => combos.includes(comboOf(x.base, x.hankSize)))) { dropped.push(c); continue; }
+                const add = buildRestockPans(items, recipes, opts);
+                if (!add.pans.length) { dropped.push(c); continue; }
+                note(add.pans); out.push(...add.pans); kept.push(c); tops += add.topUps; room--;
+                if (texturedName(c)) textured += 2;
+            }
         }
-        if (!fill.length) continue;
-        pans.push(...fill);
-        b.load = sortPansInDyeOrder([...b.load, ...fill], recipes, input.inventory);
+        for (const lv of overLevels(maxOver)) for (const c of rackFillNames) {
+            if (room <= 0) break;
+            if (kept.includes(c) || fills.includes(c)) continue;
+            if (texturedName(c) && textured + 2 > MAX_TEXTURED_PANS_PER_BATCH) continue;
+            const add = buildRestockPans([asEmpty(c)], recipes, { ...opts, ...lv });
+            if (!add.pans.length) continue;
+            note(add.pans); out.push(...add.pans); fills.push(c); tops += add.topUps; room--;
+            over += lv.over || 0;
+            if (texturedName(c)) textured += 2;
+        }
+        return { combos, pans: out, kept, dropped, fills, room, over, tops, stock, local, fixed: !!fixed };
+    };
+    const droppedOnce = new Set<string>();
+    for (let bi = 0; bi < built.length && bi < 50; bi++) {
+        const b = built[bi] as typeof built[number] & { pending?: string[] };
+        const labLoad = b.load.filter((p: any) => p.type === 'colorLab');
+        const panLoad = b.load.filter((p: any) => p.type === 'pan');
+        const colors = b.pending || [...new Set(panLoad.map((p: any) => p.colorway))].sort((x, y) => {
+            const ix = order.indexOf(x), iy = order.indexOf(y);
+            return (ix < 0 ? 1e6 : ix) - (iy < 0 ? 1e6 : iy);
+        });
+        const cap = b.slot.cap;
+        const labTextured = 2 * [...new Set(labLoad.map((p: any) => p.colorway))].filter(texturedName).length;
+        if (!b.pending && cap - colors.length - new Set(labLoad.map((p: any) => p.colorway)).size <= 0) continue;
+        unnote(panLoad);
+        const current = combosOf(b.load);
+        const labCount = new Set(labLoad.map((p: any) => p.colorway)).size;
+        const hasTextured = colors.some(texturedName);
+        // Lab tests are locked to their combos; otherwise any set that can
+        // fill a tonal pair (and a textured one, if a textured color is in).
+        const sets = labLoad.length ? [current] : comboSets.filter((k) => feasible(k, TONAL_PAN_GRAMS) && (!hasTextured || feasible(k, TEXTURED_PAN_GRAMS)));
+        let best: ReturnType<typeof fillTrial> | null = null;
+        const score = (t: ReturnType<typeof fillTrial>) => (t.room <= 0 ? 1e9 : -1e6 * t.room) + 1e3 * t.kept.length - t.over + (t.fixed ? 0.5 : 0);
+        for (const maxOver of [RACK_FILL_MAX_OVER, 99]) {
+            if (current.length && !b.pending) {
+                const t = fillTrial(colors, panLoad, labCount, labTextured, current, cap, maxOver);
+                if (!best || score(t) > score(best)) best = t;
+            }
+            if (best && best.room <= 0 && best.fixed) break;
+            for (const k of sets) {
+                const t = fillTrial(colors, null, labCount, labTextured, k, cap, maxOver);
+                if (!best || score(t) > score(best)) best = t;
+            }
+            if (best && best.room <= 0) break;
+        }
+        if (!best) { notePlanned(panLoad); continue; }
+        // Commit the winner.
+        restockOpts.stock!.clear();
+        best.stock.forEach((q, k) => restockOpts.stock!.set(k, q));
+        best.local.forEach((q, k) => planHave.set(k, (planHave.get(k) || 0) + q));
+        const fresh = best.fixed ? best.pans.slice(panLoad.length) : best.pans;
+        const withIds = fresh.map((p: any) => ({ ...p, id: stamp + seq++ / 1000 }));
+        if (!best.fixed) {
+            const gone = new Set(panLoad);
+            for (let i = pans.length - 1; i >= 0; i--) if (gone.has(pans[i])) pans.splice(i, 1);
+        }
+        pans.push(...withIds);
+        topUps += best.tops;
+        best.fills.forEach((c) => { if (!extras.includes(c)) extras.push(c); });
+        b.slot.combos = best.combos;
+        b.load = sortPansInDyeOrder([...labLoad, ...(best.fixed ? panLoad : []), ...withIds], recipes, input.inventory);
+        delete b.pending;
+        // Colors that don't fit the new combos get a batch of their own.
+        const moved = best.dropped.filter((c) => !droppedOnce.has(c));
+        best.dropped.filter((c) => droppedOnce.has(c)).forEach((c) => { if (!fillerSet.has(c)) unplanned.push(c); });
+        if (moved.length) {
+            moved.forEach((c) => droppedOnce.add(c));
+            built.push({ slot: { combos: [], colorways: moved, labs: [], tray: false, cap: RACKS_PER_BATCH }, load: [], repeats: [], pending: moved } as any);
+        }
     }
+    for (let i = built.length - 1; i >= 0; i--) if (!built[i].load.length) built.splice(i, 1);
     // Dye what's on the shelf first: batches your undyed yarn already covers
     // (after what planned sessions use) go first, in urgency order; the rest
     // follow in urgency order. Each batch records what it's short of.
