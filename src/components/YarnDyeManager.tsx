@@ -501,6 +501,7 @@ export function YarnDyeManager() {
                         saveInventory={saveInventory}
                         dyeSessions={dyeSessions}
                         saveDyeSessions={saveDyeSessions}
+                        saveSettings={saveSettings}
                         gradients={gradients}
                         colorSketches={colorSketches}
                         setActiveTab={setActiveTab}

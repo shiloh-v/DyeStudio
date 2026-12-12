@@ -174,7 +174,7 @@ export function YarnBases({ settings, saveSettings }) {
                                 />
                                 <span>
                                     <span className="font-medium">Specialty base</span>
-                                    <span className="block text-xs text-gray-500">Never used automatically in the Demand batch plan or yarn order (pan fill, sales mix, projections). You can still add it to sessions by hand.</span>
+                                    <span className="block text-xs text-gray-500">Never used automatically in the Demand batch plan or yarn order (pan fill, sales mix, projections). You can still add it to sessions by hand. Also switchable under Plan → "Plan with".</span>
                                 </span>
                             </label>
 
