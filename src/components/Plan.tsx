@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
-import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, STOCK_BIAS_LABEL, type StockBias } from '../lib/demand';
+import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, comboLabel, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
+import { promptDialog } from '../lib/dialog';
+import { addOnOrder, arrivalLabel, coverWithOrders, onOrderQty } from '../lib/onOrder';
 import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
 import { type DyeOrderRow, type PlanDyeCheck } from '../lib/dyeUsage';
 import { DEMAND_WINDOWS, demandPrefs, demandSummary, type PlanEdits } from '../lib/demandSummary';
@@ -17,7 +19,7 @@ const STOCK_BIAS_HELP: Record<StockBias, string> = {
 const money = (n: number) => `$${(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** What to dye next and what yarn to order, from Shopify demand. */
-export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSessions, saveDyeSessions, gradients = [], colorSketches = [], setActiveTab }) {
+export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSessions, saveDyeSessions, saveInventory, gradients = [], colorSketches = [], setActiveTab }) {
     const today = DateUtils.getTodayEST();
     // Sales window + weeks of stock (shared with the Sales tab via prefs).
     const [windowIdx, setWindowIdx] = useState<number>(() => demandPrefs.windowIdx());
@@ -52,6 +54,36 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
     const dyeCheck = dyeNeeds.batches;
     const planPans = plan.batches.flat().filter((p) => p.type === 'pan' || p.type === 'colorLab');
     const planColorways = [...new Set(planPans.map((p) => p.colorway))];
+    // Each batch's yarn / dye shortfall, split into what's already on order and what's still missing.
+    const yarnCover = useMemo(
+        () => coverWithOrders((plan.yarnShort || []) as { base: string; hankSize: number; qty: number }[][], (s) => `${s.base}||${s.hankSize}`, yarnOnOrder(inventory || [], D.ctx)),
+        [plan, inventory, D.ctx]
+    );
+    const dyeCover = useMemo(() => {
+        const coming = new Map<string, number>();
+        (inventory || []).forEach((i: any) => {
+            const k = String(i.name || '').toLowerCase();
+            if (i.category === 'dye' && onOrderQty(i)) coming.set(k, (coming.get(k) || 0) + onOrderQty(i));
+        });
+        return coverWithOrders(dyeCheck.map((c) => c.short.map((d) => ({ ...d, qty: d.grams }))), (s) => s.name.toLowerCase(), coming);
+    }, [dyeCheck, inventory]);
+
+    // "Mark ordered": put what the order list suggests on order in Inventory.
+    const markOrdered = async (lines: { itemId: string | number | undefined; qty: number }[], what: string) => {
+        const add = new Map<string, number>();
+        lines.forEach((l) => { if (l.itemId != null && l.qty > 0) add.set(String(l.itemId), (add.get(String(l.itemId)) || 0) + l.qty); });
+        if (!add.size || !saveInventory) return;
+        const date = await promptDialog({
+            title: `Mark ${what} ordered`,
+            message: 'Expected arrival (optional). The order lists stop asking for it; tap ✓ Received in Inventory when it comes.',
+            inputType: 'date',
+            confirmText: 'Mark ordered',
+        });
+        if (date == null) return;
+        const ok = await saveInventory((inventory || []).map((i: any) => (add.has(String(i.id)) ? addOnOrder(i, add.get(String(i.id))!, date || undefined) : i)));
+        if (ok === false) { toast('Could not save. Nothing was marked ordered.', 'error'); return; }
+        toast(`Marked ${what} ordered`, 'success');
+    };
     const removeColorway = (c: string) => setEdits((e) => ({ ...e, removed: [...new Set([...e.removed, c])], added: e.added.filter((x) => x !== c) }));
     const addColorway = (c: string) => c && setEdits((e) => ({ ...e, added: [...new Set([...e.added, c])], removed: e.removed.filter((x) => x !== c) }));
     const labIds = edits.labTests || [];
@@ -261,6 +293,8 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
                     <PlanPreview
                         plan={plan}
                         dyeCheck={dyeCheck}
+                        yarnCover={yarnCover}
+                        dyeCover={dyeCover}
                         planColorways={planColorways}
                         edits={edits}
                         setEdits={setEdits}
@@ -281,10 +315,10 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
                     />
 
                     {/* Yarn to order */}
-                    <YarnToOrder rows={yarnOrder} toBuy={toBuy} total={yarnOrderCost} horizon={D.horizon} yarnMonths={yarnMonths} setYarnMonths={setYarnMonths} pace={pace} setPace={setPace} />
+                    <YarnToOrder rows={yarnOrder} toBuy={toBuy} total={yarnOrderCost} horizon={D.horizon} yarnMonths={yarnMonths} setYarnMonths={setYarnMonths} pace={pace} setPace={setPace} today={today} onMarkOrdered={saveInventory ? markOrdered : undefined} />
 
                     {/* Dye to order */}
-                    {plan.batches.length > 0 && <DyeToOrder rows={dyeNeeds.order} checks={dyeCheck} />}
+                    {plan.batches.length > 0 && <DyeToOrder rows={dyeNeeds.order} checks={dyeCheck} today={today} onMarkOrdered={saveInventory ? markOrdered : undefined} />}
         </div>
     );
 }
@@ -292,7 +326,18 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
 const grams = (n: number) => `${Math.abs(n) < 10 ? Number(n.toFixed(1)) : Math.round(n)} g`;
 
 /** Dye powder the batch plan needs, against what's on the shelf after planned sessions. */
-function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeCheck[] }) {
+type MarkOrdered = (lines: { itemId: string | number | undefined; qty: number }[], what: string) => void;
+
+const OZ_G = 28.3495;
+/** Grams a dye order row buys: whole jars when a jar size is set. */
+const dyeOrderGrams = (r: DyeOrderRow) => (r.jars && r.jarOz ? Number((r.jars * r.jarOz * OZ_G).toFixed(1)) : r.toOrder);
+
+/** "📦 12 on order · arrives Dec 18" badge. */
+function OnOrderNote({ amount, date, today }: { amount: string; date: string; today: string }) {
+    return <span className="ml-2 text-xs bg-blue-50 text-blue-800 rounded px-1.5 py-0.5 whitespace-nowrap" title="Ordered, not here yet (set in Inventory). Counted so it isn't ordered twice.">📦 {amount} on order{date ? ` · ${arrivalLabel(date, today)}` : ''}</span>;
+}
+
+function DyeToOrder({ rows, checks, today, onMarkOrdered }: { rows: DyeOrderRow[]; checks: PlanDyeCheck[]; today: string; onMarkOrdered?: MarkOrdered }) {
     const [showCovered, setShowCovered] = useState(false);
     const toBuy = rows.filter((r) => r.toOrder > 0);
     const covered = rows.filter((r) => r.toOrder === 0);
@@ -318,6 +363,7 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
             <th className="py-2 pr-4 text-right" title="Powder in Inventory after your planned Dye Sessions take theirs">On hand</th>
             <th className="py-2 pr-4 text-right" title={`Enough for the plan, plus back up to the ${DYE_LOW_STOCK_GRAMS} g low-stock line, in jars of the size you last bought`}>To order</th>
             <th className="py-2 text-right" title="From the jar price in Inventory, or its cost per gram">Price</th>
+            {onMarkOrdered && <th className="py-2 pl-3"></th>}
         </tr></thead>
     );
     const Row = ({ r }: { r: DyeOrderRow }) => (
@@ -325,11 +371,15 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
             <td className="py-2 pr-4">
                 {r.name}
                 {r.short > 0 && <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5 whitespace-nowrap" title="The plan uses more than you have">short {grams(r.short)}</span>}
+                {r.onOrder > 0 && <OnOrderNote amount={grams(r.onOrder)} date={r.arrives} today={today} />}
             </td>
             <td className="py-2 pr-4 text-right tabular-nums">{grams(r.needed)}</td>
             <td className="py-2 pr-4 text-right tabular-nums">{grams(Math.max(0, r.available))}</td>
-            <td className="py-2 pr-4 text-right tabular-nums font-semibold" title={r.jars ? `${r.toOrder} g needed` : undefined}>{r.toOrder ? amount(r) : '✓'}</td>
+            <td className="py-2 pr-4 text-right tabular-nums font-semibold" title={r.jars ? `${r.toOrder} g needed` : undefined}>{r.toOrder ? amount(r) : r.onOrder > 0 ? <span className="text-blue-800 font-normal">on order</span> : '✓'}</td>
             <td className="py-2 text-right tabular-nums">{r.toOrder ? (r.price != null ? money(r.price) : '—') : ''}</td>
+            {onMarkOrdered && <td className="py-2 pl-3 text-right">
+                {r.toOrder > 0 && <button onClick={() => onMarkOrdered([{ itemId: r.itemId, qty: dyeOrderGrams(r) }], r.name)} className="text-xs text-teal-700 hover:underline whitespace-nowrap" title={`Put ${amount(r)} on order in Inventory`}>Mark ordered</button>}
+            </td>}
         </tr>
     );
     return (
@@ -339,14 +389,17 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
                 {toBuy.length > 0 && <button onClick={copy} className="text-sm text-teal-700 border border-teal-200 px-2 py-1 rounded hover:bg-teal-50">📋 Copy list</button>}
             </div>
             <p className="text-sm text-gray-500 mb-4">
-                Dye powder for the batches above, from their recipes, after your planned Dye Sessions take theirs. Orders cover any shortfall plus enough to stay at or above {DYE_LOW_STOCK_GRAMS} g, rounded up to the jar size you last bought (set in Inventory).
+                Dye powder for the batches above, from their recipes, after your planned Dye Sessions take theirs. Orders cover any shortfall plus enough to stay at or above {DYE_LOW_STOCK_GRAMS} g, minus what's already on order, rounded up to the jar size you last bought (set in Inventory).
             </p>
             {rows.length === 0 ? <p className="text-sm text-gray-600">No dye in Inventory is used by the batches above.</p> : (
                 <>
                     {toBuy.length === 0 ? <p className="text-sm text-gray-600 mb-2">You have enough dye powder for everything above. 🎉</p> : (
                         [...bySupplier.entries()].map(([sup, rs]) => (
                             <div key={sup} className="mb-4">
-                                <div className="text-sm font-semibold text-gray-700 mb-1">{sup}</div>
+                                <div className="flex justify-between items-center gap-2 mb-1">
+                                    <span className="text-sm font-semibold text-gray-700">{sup}</span>
+                                    {onMarkOrdered && rs.length > 1 && <button onClick={() => onMarkOrdered(rs.map((r) => ({ itemId: r.itemId, qty: dyeOrderGrams(r) })), `${sup} dyes`)} className="text-xs text-teal-700 border border-teal-200 px-2 py-0.5 rounded hover:bg-teal-50">Mark all ordered</button>}
+                                </div>
                                 <div className="overflow-x-auto"><table className="w-full text-sm">{head}<tbody>{rs.map((r) => <Row key={r.name} r={r} />)}</tbody></table></div>
                             </div>
                         ))
@@ -359,7 +412,7 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
                     {covered.length > 0 && (
                         <div className="mt-3">
                             <button onClick={() => setShowCovered(!showCovered)} className="text-sm text-teal-700 hover:underline">
-                                {showCovered ? 'Hide' : 'Show'} {covered.length} dye{covered.length === 1 ? '' : 's'} already covered
+                                {showCovered ? 'Hide' : 'Show'} {covered.length} dye{covered.length === 1 ? '' : 's'} already covered (on hand or on order)
                             </button>
                             {showCovered && <div className="overflow-x-auto mt-2"><table className="w-full text-sm">{head}<tbody>{covered.map((r) => <Row key={r.name} r={r} />)}</tbody></table></div>}
                         </div>
@@ -377,16 +430,20 @@ function DyeToOrder({ rows, checks }: { rows: DyeOrderRow[]; checks: PlanDyeChec
 }
 
 /** Undyed yarn to buy, rounded to supplier packs, grouped by supplier. */
-function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, pace, setPace }) {
+function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, pace, setPace, today, onMarkOrdered }: {
+    rows: YarnOrderRow[]; toBuy: YarnOrderRow[]; total: number; horizon: any; yarnMonths: number; setYarnMonths: (n: number) => void;
+    pace: number | null; setPace: (n: number | null) => void; today: string; onMarkOrdered?: MarkOrdered;
+}) {
     const [showCovered, setShowCovered] = useState(false);
     const covered = rows.filter((r) => r.short === 0);
     const bySupplier = new Map<string, typeof toBuy>();
     toBuy.forEach((r) => {
         const k = r.supplier || 'Supplier not set';
         if (!bySupplier.has(k)) bySupplier.set(k, []);
-        bySupplier.get(k).push(r);
+        bySupplier.get(k)!.push(r);
     });
-    const label = (r) => `${r.base} ${r.hankSize}g`;
+    const label = (r: YarnOrderRow) => `${r.base} ${r.hankSize}g`;
+    const orderLine = (r: YarnOrderRow) => ({ itemId: r.itemId, qty: r.packs * r.packSize });
     const copy = async () => {
         const text = [...bySupplier.entries()].map(([sup, rs]) =>
             `${sup}\n` + rs.map((r) => `  ${r.packs} × ${label(r)}${r.packSize > 1 ? ` (${r.packSize}-pack)` : ''}${r.sku ? ` — SKU ${r.sku}` : ''}${r.packPrice != null ? ` — ${money(r.cost)}` : ''}`).join('\n')
@@ -394,16 +451,24 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
         try { await navigator.clipboard.writeText(text); toast('Order list copied.', 'success'); }
         catch { toast('Could not copy — select the list and copy it manually.', 'error'); }
     };
-    const Row = ({ r }) => (
+    const Row = ({ r }: { r: YarnOrderRow }) => (
         <tr className="border-b border-gray-100">
             <td className="py-2 pr-4"><span className="font-medium text-gray-900">{label(r)}</span>{r.sku && <span className="text-xs text-gray-500"> · SKU {r.sku}</span>}</td>
             <td className="py-2 pr-4 text-right tabular-nums">{r.forDyeNext || '—'}</td>
             <td className="hidden sm:table-cell py-2 pr-4 text-right tabular-nums">{r.forPlanned || '—'}</td>
             <td className="hidden sm:table-cell py-2 pr-4 text-right tabular-nums">{r.forProjected || '—'}</td>
             <td className="hidden sm:table-cell py-2 pr-4 text-right tabular-nums">{r.keep || '—'}</td>
-            <td className="py-2 pr-4 text-right tabular-nums">{r.have}</td>
-            <td className="py-2 pr-4 text-right tabular-nums font-semibold">{r.short ? `${r.packs} × ${r.packSize}` : '✓'}</td>
+            <td className="py-2 pr-4 text-right tabular-nums">
+                {r.have}
+                {r.onOrder > 0 && <div className="text-xs text-blue-800 whitespace-nowrap" title="Ordered, not here yet (set in Inventory)">+{r.onOrder} on order{r.arrives ? ` · ${arrivalLabel(r.arrives, today)}` : ''}</div>}
+            </td>
+            <td className="py-2 pr-4 text-right tabular-nums font-semibold">{r.short ? `${r.packs} × ${r.packSize}` : r.onOrder > 0 ? <span className="text-blue-800 font-normal">on order</span> : '✓'}</td>
             <td className="py-2 text-right tabular-nums">{r.short && r.packPrice != null ? money(r.cost) : r.short ? '—' : ''}</td>
+            {onMarkOrdered && <td className="py-2 pl-3 text-right">
+                {r.short > 0 && (r.itemId != null
+                    ? <button onClick={() => onMarkOrdered([orderLine(r)], label(r))} className="text-xs text-teal-700 hover:underline whitespace-nowrap" title={`Put ${r.packs * r.packSize} skeins on order in Inventory`}>Mark ordered</button>
+                    : <span className="text-xs text-gray-400" title="Add this base + size in Inventory first">not in Inventory</span>)}
+            </td>}
         </tr>
     );
     const head = (
@@ -414,9 +479,10 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
                 <th className="hidden sm:table-cell py-2 pr-4 text-right" title="Skeins your already-planned dye sessions need">Sessions</th>
                 <th className="hidden sm:table-cell py-2 pr-4 text-right" title="Typical batches projected for the rest of the stock-up period, in your overall sales mix">Projected</th>
                 <th className="hidden sm:table-cell py-2 pr-4 text-right" title="Low-stock minimum set on the Inventory item">Keep</th>
-                <th className="py-2 pr-4 text-right" title="Undyed skeins in Inventory">Have</th>
+                <th className="py-2 pr-4 text-right" title="Undyed skeins in Inventory (and on order)">Have</th>
                 <th className="py-2 pr-4 text-right">Order (packs)</th>
                 <th className="py-2 text-right">Cost</th>
+                {onMarkOrdered && <th className="py-2 pl-3"></th>}
             </tr>
         </thead>
     );
@@ -444,14 +510,17 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
                 {horizon.horizonBatches} batch{horizon.horizonBatches === 1 ? '' : 'es'}: {horizon.upcomingSessions} already planned in Dye Sessions + {horizon.planBatches} from the plan above
                 {horizon.projectedBatches > 0 && <> + <strong>{horizon.projectedBatches} projected</strong> (typical batches in your overall sales mix)</>}.
                 {horizon.planBeyond > 0 && <> The plan's last {horizon.planBeyond} batch{horizon.planBeyond === 1 ? ' is' : 'es are'} past this window and not in the order yet.</>}
-                Plus each item's low-stock minimum, minus what's in Inventory, rounded up to the pack sizes in Yarn Bases.
+                Plus each item's low-stock minimum, minus what's in Inventory and already on order, rounded up to the pack sizes in Yarn Bases.
             </p>
             {rows.length === 0 ? <p className="text-sm text-gray-600">Nothing planned, so no yarn needed.</p> : (
                 <>
                     {toBuy.length === 0 ? <p className="text-sm text-gray-600 mb-2">You have enough undyed yarn for everything above. 🎉</p> : (
                         [...bySupplier.entries()].map(([sup, rs]) => (
                             <div key={sup} className="mb-4">
-                                <div className="text-sm font-semibold text-gray-700 mb-1">{sup}</div>
+                                <div className="flex justify-between items-center gap-2 mb-1">
+                                    <span className="text-sm font-semibold text-gray-700">{sup}</span>
+                                    {onMarkOrdered && rs.filter((r) => r.itemId != null).length > 1 && <button onClick={() => onMarkOrdered(rs.map(orderLine), `${sup} yarn`)} className="text-xs text-teal-700 border border-teal-200 px-2 py-0.5 rounded hover:bg-teal-50">Mark all ordered</button>}
+                                </div>
                                 <div className="overflow-x-auto"><table className="w-full text-sm">{head}<tbody>{rs.map((r) => <Row key={r.base + r.hankSize} r={r} />)}</tbody></table></div>
                             </div>
                         ))
@@ -460,7 +529,7 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
                     {covered.length > 0 && (
                         <div className="mt-3">
                             <button onClick={() => setShowCovered(!showCovered)} className="text-sm text-teal-700 hover:underline">
-                                {showCovered ? 'Hide' : 'Show'} {covered.length} base{covered.length === 1 ? '' : 's'} already covered
+                                {showCovered ? 'Hide' : 'Show'} {covered.length} base{covered.length === 1 ? '' : 's'} already covered (on hand or on order)
                             </button>
                             {showCovered && <div className="overflow-x-auto mt-2"><table className="w-full text-sm">{head}<tbody>{covered.map((r) => <Row key={r.base + r.hankSize} r={r} />)}</tbody></table></div>}
                         </div>
@@ -472,7 +541,7 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
 }
 
 /** The auto-built batch plan: batches → colorway pairs (+ gradient tray), editable before drafting. */
-function PlanPreview({ plan, dyeCheck, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway }) {
+function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway }) {
     const [labPick, setLabPick] = useState('');
     const sumYarns = (pans: any[]) => {
         const m = new Map<string, number>();
@@ -589,9 +658,16 @@ function PlanPreview({ plan, dyeCheck, planColorways, edits, setEdits, edited, r
                                 <div className="flex flex-wrap justify-between items-center gap-2 px-3 sm:px-4 py-2 bg-gray-50 rounded-t-lg text-sm">
                                     <span>
                                         <span className="font-semibold text-gray-800">Batch {bi + 1}{combos.length > 0 && <span className="font-normal text-gray-500"> · {combos.join(' + ')}</span>}</span>
-                                        {(plan.yarnShort?.[bi] || []).length === 0
-                                            ? <span className="ml-2 text-xs bg-green-50 text-green-700 rounded px-1.5 py-0.5 whitespace-nowrap" title="Your undyed yarn in Inventory covers this batch (after what planned sessions use).">✓ yarn on hand</span>
-                                            : <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough undyed yarn in Inventory yet (after planned sessions and earlier batches). See Yarn to order.">Need {plan.yarnShort[bi].map((y) => `${y.qty}× ${y.base} ${y.hankSize}g`).join(', ')}</span>}
+                                        {(() => {
+                                            const ys = yarnCover?.[bi] || [];
+                                            if (!ys.length) return <span className="ml-2 text-xs bg-green-50 text-green-700 rounded px-1.5 py-0.5 whitespace-nowrap" title="Your undyed yarn in Inventory covers this batch (after what planned sessions use).">✓ yarn on hand</span>;
+                                            const missing = ys.filter((y) => y.qty - y.ordered > 0);
+                                            const ordered = ys.filter((y) => y.ordered > 0);
+                                            return (<>
+                                                {missing.length > 0 && <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough undyed yarn in Inventory yet (after planned sessions and earlier batches). See Yarn to order.">Need {missing.map((y) => `${y.qty - y.ordered}× ${y.base} ${y.hankSize}g`).join(', ')}</span>}
+                                                {ordered.length > 0 && <span className="ml-2 text-xs bg-blue-50 text-blue-800 rounded px-1.5 py-0.5" title="Not here yet, but on order in Inventory. Dye this batch once it arrives.">📦 Waiting on {ordered.map((y) => `${y.ordered}× ${y.base} ${y.hankSize}g`).join(', ')} (on order)</span>}
+                                            </>);
+                                        })()}
                                         {(() => {
                                             const dc = dyeCheck?.[bi];
                                             if (!dc) return null;
@@ -599,7 +675,15 @@ function PlanPreview({ plan, dyeCheck, planColorways, edits, setEdits, edited, r
                                             return (<>
                                                 {dc.short.length === 0
                                                     ? <span className="ml-2 text-xs bg-green-50 text-green-700 rounded px-1.5 py-0.5 whitespace-nowrap" title="Dye powder in Inventory covers this batch (after what planned sessions and earlier batches use).">✓ dye on hand</span>
-                                                    : <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough dye powder in Inventory (after planned sessions and earlier batches).">Need dye: {dc.short.map((d) => `${g(d.grams)} ${d.name}`).join(', ')}</span>}
+                                                    : (() => {
+                                                        const ds = dyeCover?.[bi] || [];
+                                                        const missing = ds.filter((d) => d.qty - d.ordered > 1e-6);
+                                                        const ordered = ds.filter((d) => d.ordered > 0);
+                                                        return (<>
+                                                            {missing.length > 0 && <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough dye powder in Inventory (after planned sessions and earlier batches).">Need dye: {missing.map((d) => `${g(d.qty - d.ordered)} ${d.name}`).join(', ')}</span>}
+                                                            {ordered.length > 0 && <span className="ml-2 text-xs bg-blue-50 text-blue-800 rounded px-1.5 py-0.5" title="Not here yet, but on order in Inventory. Dye this batch once it arrives.">📦 Waiting on dye: {ordered.map((d) => `${g(d.ordered)} ${d.name}`).join(', ')} (on order)</span>}
+                                                        </>);
+                                                    })()}
                                                 {dc.untracked.length > 0 && <span className="ml-2 text-xs bg-gray-100 text-gray-700 rounded px-1.5 py-0.5" title="These dyes aren't in Inventory, so they can't be checked.">Not in Inventory: {dc.untracked.join(', ')}</span>}
                                                 {dc.unknown.length > 0 && <span className="ml-2 text-xs bg-gray-100 text-gray-700 rounded px-1.5 py-0.5" title="No recipe dyes for these colors, so their dye can't be counted.">Dye unknown: {dc.unknown.join(', ')}</span>}
                                             </>);

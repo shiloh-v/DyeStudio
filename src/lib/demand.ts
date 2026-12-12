@@ -16,6 +16,7 @@ import { isStocked, isSessionFinished, isLoss, batchOutcome, outcomeColorOfName,
 import { isCountable, isOwnBrand, lineRevenue, type SaleLine, type InventorySnapshot } from './shopify';
 import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
+import { earliestDate, onOrderDate, onOrderQty } from './onOrder';
 
 export interface ShopifyMapping {
     // 'improv' / 'seconds' = sold as the Studio Improv / Studio Seconds color
@@ -480,7 +481,10 @@ export interface YarnOrderRow {
     forProjected: number; // skeins for projected batches (rest of the stock-up horizon)
     keep: number;         // low-stock minimum to keep on the shelf
     have: number;         // undyed skeins in Inventory
-    short: number;        // skeins to buy
+    onOrder: number;      // skeins ordered, not here yet
+    arrives: string;      // earliest expected arrival of those (YYYY-MM-DD or '')
+    itemId?: string | number; // Inventory item "Mark ordered" adds to
+    short: number;        // skeins to buy (after what's on order)
     supplier?: string;
     sku?: string;
     packSize: number;
@@ -516,15 +520,18 @@ export function yarnToOrder(
         const items = (inventory || []).filter((i) =>
             i.category === 'yarn base' && matchesYarnBase(i, base, ctx.catalog) && Number(i.hankSize) === hankSize);
         const have = items.reduce((t, i) => t + (parseFloat(String(i.quantity)) || 0), 0);
+        const onOrder = items.reduce((t, i) => t + onOrderQty(i), 0);
+        const arrives = earliestDate(items.map(onOrderDate));
         const keep = Math.max(0, ...items.map((i) => parseFloat(String(i.lowStockThreshold)) || 0));
         const entry = ctx.catalog.find((b) => b.myName === base);
         const size = (entry?.sizes || []).find((z) => Number(z.amount) === hankSize);
         const packSize = Math.max(1, Number(size?.packSize) || 1);
         const packPrice = size?.packPrice !== '' && size?.packPrice != null ? Number(size.packPrice) : undefined;
-        const short = Math.max(0, Math.ceil(v.dye + v.planned + v.projected + keep - have));
+        const short = Math.max(0, Math.ceil(v.dye + v.planned + v.projected + keep - have - onOrder - 1e-9));
         const packs = Math.ceil(short / packSize);
         rows.push({
-            base, hankSize, forDyeNext: v.dye, forPlanned: v.planned, forProjected: v.projected, keep, have, short,
+            base, hankSize, forDyeNext: v.dye, forPlanned: v.planned, forProjected: v.projected, keep, have,
+            onOrder, arrives, itemId: items[0]?.id, short,
             supplier: entry?.supplier, sku: size?.sku, packSize, packPrice, packs,
             cost: packPrice != null ? packs * packPrice : 0,
         });
@@ -692,6 +699,18 @@ export function costLookup(batches: Batch[], ctx: DemandContext) {
  * Undyed yarn on hand per `${base}||${hankSize}` (canonical base names). With
  * `minusKeep`, each item's low-stock minimum is held back (what's spare).
  */
+/** Undyed skeins on order, per base||size (same keys as undyedStock). */
+export function yarnOnOrder(inventory: any[], ctx: DemandContext): Map<string, number> {
+    const m = new Map<string, number>();
+    for (const i of inventory || []) {
+        const q = onOrderQty(i);
+        if (i.category !== 'yarn base' || !q) continue;
+        const k = `${canonicalYarnRef(i.myYarnName || i.name, ctx.catalog)}||${Number(i.hankSize) || 0}`;
+        m.set(k, (m.get(k) || 0) + q);
+    }
+    return m;
+}
+
 export function undyedStock(inventory: any[], ctx: DemandContext, minusKeep = false): Map<string, number> {
     const m = new Map<string, number>();
     for (const i of inventory || []) {

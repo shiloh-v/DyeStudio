@@ -156,6 +156,8 @@ export interface InventoryItem {
   notes?: string;
   myYarnName?: string;
   forYarnBase?: string;
+  onOrder?: Num | null;       // ordered, not here yet (item's unit; dye: grams) — see lib/onOrder.ts
+  onOrderDate?: string | null; // expected arrival, YYYY-MM-DD
   [key: string]: any;
 }
 
