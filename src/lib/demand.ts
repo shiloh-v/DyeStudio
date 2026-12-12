@@ -18,7 +18,7 @@ import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
 
 export interface ShopifyMapping {
-    kind?: 'colorway' | 'kit' | 'ignore';
+    kind?: 'colorway' | 'kit' | 'oneoff' | 'ignore';
     recipeId?: number;
     kitId?: number;
     base?: string;
@@ -26,7 +26,7 @@ export interface ShopifyMapping {
 }
 
 export interface Resolved {
-    kind: 'colorway' | 'kit' | 'ignore' | 'unknown';
+    kind: 'colorway' | 'kit' | 'oneoff' | 'ignore' | 'unknown';
     recipeId?: number;
     colorway?: string;
     kitId?: number;
@@ -120,11 +120,19 @@ function autoBase(text: string, catalog: YarnBase[]): YarnBase | undefined {
     return byWeight.length === 1 ? byWeight[0] : undefined;
 }
 
+// Studio one-offs (Studio Improv, Studio Seconds, Misfits): one-of-a-kind
+// skeins sold under a single listing per base. Real stock with real value,
+// but never part of dye planning.
+const ONE_OFF = /\bstudio\s+(improv|seconds?|misfits?)\b/i;
+export const isOneOffName = (name: string) => ONE_OFF.test(name || '');
+
 /** Resolve a Shopify line name (orders) or variant name (inventory). */
 export function resolveName(name: string, ctx: DemandContext): Resolved {
     const key = normText(name);
     const m = ctx.map[key] || {};
     if (m.kind === 'ignore') return { kind: 'ignore', manual: true };
+    if (m.kind === 'oneoff') return { kind: 'oneoff', manual: true };
+    if (!m.kind && isOneOffName(name)) return { kind: 'oneoff' };
 
     let out: Resolved = { kind: 'unknown' };
 
@@ -173,9 +181,9 @@ export function resolveName(name: string, ctx: DemandContext): Resolved {
     return out;
 }
 
-/** Fully matched = we know colorway + base + size (or it's a kit / ignored). */
+/** Fully matched = we know colorway + base + size (or it's a kit / one-off / ignored). */
 export function isResolved(r: Resolved): boolean {
-    if (r.kind === 'ignore' || r.kind === 'kit') return true;
+    if (r.kind === 'ignore' || r.kind === 'kit' || r.kind === 'oneoff') return true;
     return r.kind === 'colorway' && !!r.base && !!r.hankSize;
 }
 

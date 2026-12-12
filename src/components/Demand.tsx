@@ -526,6 +526,7 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                 </div>
                                 <div className="text-xs">
                                     {res.kind === 'ignore' ? <span className="text-gray-500">Ignored (not yarn)</span>
+                                        : res.kind === 'oneoff' ? <span className="text-teal-700">→ Studio one-off (Improv / Seconds): counted in On hand, never planned for dyeing</span>
                                         : res.kind === 'kit' ? <span className="text-teal-700">→ Kit: {res.kitName}</span>
                                         : res.kind === 'colorway' ? <span className={ok ? 'text-teal-700' : 'text-amber-700'}>→ {res.colorway} · {res.base ? comboLabel(res.base, res.hankSize || 0) : 'base unknown'}{res.sizeAssumed ? ' (size assumed)' : ''}</span>
                                         : <span className="text-amber-700">Not matched</span>}
@@ -535,6 +536,7 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                         <option value="">Type: Auto</option>
                                         <option value="colorway">Colorway</option>
                                         <option value="kit">Kit / bundle</option>
+                                        <option value="oneoff">Studio one-off (Improv / Seconds)</option>
                                         <option value="ignore">Ignore (not yarn)</option>
                                     </select>
                                     {kind === 'colorway' && (
@@ -549,7 +551,7 @@ function Mapper({ rows, recipes, kits, settings, saveSettings, onClose }) {
                                             {kits.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
                                         </select>
                                     )}
-                                    {kind !== 'ignore' && kind !== 'kit' && res.kind !== 'kit' && (
+                                    {kind !== 'ignore' && kind !== 'kit' && kind !== 'oneoff' && res.kind !== 'kit' && res.kind !== 'oneoff' && (
                                         <>
                                             <select value={m.base ?? ''} onChange={(e) => set(r.key, { base: e.target.value || undefined, hankSize: undefined })} className="border border-gray-300 rounded px-2 py-1 text-sm">
                                                 <option value="">Base: Auto</option>
