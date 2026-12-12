@@ -777,12 +777,7 @@ export const SIZE_BOUNDS: Record<number, { min: number; max: number }> = {
  * fill a full pair on the batch's combos otherwise (pan note says so).
  */
 export const OVER_RANGE_SKEINS = 2;
-/**
- * Last resort for racks nothing else can fill: a top-up pair may go up to
- * this many skeins past a size's max (least over first). An empty rack is
- * wasted oven space; the pan notes say how far over it went.
- */
-export const RACK_FILL_MAX_OVER = 6;
+
 export const sizeBounds = (h: number) => SIZE_BOUNDS[h] || { min: 1, max: 99 };
 /**
  * Skeins one session may dye of a color/base/size, given `have` already dyed
@@ -1841,7 +1836,9 @@ export function planRestock(input: RestockPlanInput) {
     // fill every rack that way, it switches to the combos (any one or two
     // base/sizes in Plan with) that can, keeping as many of its colors as
     // possible; colors that don't fit the new combos move to a new batch,
-    // which fills the same way.
+    // which fills the same way. Nothing ever goes past OVER_RANGE_SKEINS over
+    // the range: if no combos can fill a rack within that, it stays empty
+    // (the Plan page says so).
     const overLevels = (max: number) => {
         const out: { noOver: boolean; over?: number }[] = [{ noOver: true }];
         for (let over = OVER_RANGE_SKEINS; over <= max; over++) out.push({ noOver: false, over });
@@ -1919,7 +1916,8 @@ export function planRestock(input: RestockPlanInput) {
         const sets = labLoad.length ? [current] : comboSets.filter((k) => feasible(k, TONAL_PAN_GRAMS) && (!hasTextured || feasible(k, TEXTURED_PAN_GRAMS)));
         let best: ReturnType<typeof fillTrial> | null = null;
         const score = (t: ReturnType<typeof fillTrial>) => (t.room <= 0 ? 1e9 : -1e6 * t.room) + 1e3 * t.kept.length - t.over + (t.fixed ? 0.5 : 0);
-        for (const maxOver of [RACK_FILL_MAX_OVER, 99]) {
+        // Never past OVER_RANGE_SKEINS over a size's max (e.g. 100g: 10).
+        for (const maxOver of [OVER_RANGE_SKEINS]) {
             if (current.length && !b.pending) {
                 const t = fillTrial(colors, panLoad, labCount, labTextured, current, cap, maxOver);
                 if (!best || score(t) > score(best)) best = t;
