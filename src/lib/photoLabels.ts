@@ -108,17 +108,22 @@ export function coverPhotoIndex(photos: Photo[]): number {
 }
 
 /**
- * Which photo stands for a pan on dye day (queue and session thumbnails): a Dry
- * Skeins shot on a base this pan is dyeing, then any Dry Skeins, then Final
- * Product, then Pan Photo, then the first photo. -1 if there are no photos.
+ * Which photo stands for a pan/batch (dye screen, Dye Sessions and Pipeline
+ * thumbnails): a Dry Skeins shot on a base + size in these yarns, then on a
+ * base, then any Dry Skeins, then Final Product, then Pan Photo, then the first
+ * photo. -1 if there are no photos.
  */
-export function dyePhotoIndex(photos: Photo[], bases: string[] = [], canonical: (b: string) => string = b => b): number {
+export function dyePhotoIndex(photos: Photo[], yarns: PhotoYarn[] = [], canonical: (b: string) => string = b => b): number {
     if (!photos.length) return -1;
     const key = (b: any) => norm(canonical(String(b || '')));
-    const want = new Set(bases.map(key).filter(Boolean));
+    const grams = (g: any) => { const n = parseFloat(String(g)); return isNaN(n) ? '' : String(n); };
+    const wantBase = new Set(yarns.map(y => key(y.base)).filter(Boolean));
+    const wantBaseSize = new Set(yarns.filter(y => key(y.base) && grams(y.hankSize)).map(y => key(y.base) + '|' + grams(y.hankSize)));
+    const dry = (p: Photo) => p.label === 'Dry Skeins';
     const order: ((p: Photo) => boolean)[] = [
-        p => p.label === 'Dry Skeins' && want.has(key(p.base)),
-        p => p.label === 'Dry Skeins',
+        p => dry(p) && wantBaseSize.has(key(p.base) + '|' + grams(p.size)),
+        p => dry(p) && wantBase.has(key(p.base)),
+        dry,
         p => p.label === 'Final Product',
         p => p.label === 'Pan Photo',
     ];
@@ -130,7 +135,7 @@ export function dyePhotoIndex(photos: Photo[], bases: string[] = [], canonical: 
 }
 
 /** Same photos with the dye-day pick (dyePhotoIndex) moved to the front; none dropped. */
-export function dyePhotosFirst<T extends Photo>(photos: T[], bases: string[] = [], canonical?: (b: string) => string): T[] {
-    const i = dyePhotoIndex(photos, bases, canonical);
+export function dyePhotosFirst<T extends Photo>(photos: T[], yarns: PhotoYarn[] = [], canonical?: (b: string) => string): T[] {
+    const i = dyePhotoIndex(photos, yarns, canonical);
     return i <= 0 ? photos : [photos[i], ...photos.slice(0, i), ...photos.slice(i + 1)];
 }

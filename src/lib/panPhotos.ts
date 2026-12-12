@@ -30,15 +30,15 @@ export function panSource(pan: any, recipes: any[] = [], colorSketches: any[] = 
 
 /**
  * Main photo for a pan thumbnail, or '' if none. With several labeled photos it
- * picks by dyePhotoIndex: a Dry Skeins shot on the base this pan is dyeing
+ * picks by dyePhotoIndex: a Dry Skeins shot on the base + size this pan is dyeing
  * first. `canonical` maps old supplier base names to your own (Yarn Bases).
  */
 export function panMainPhoto(pan: any, recipes: any[] = [], colorSketches: any[] = [], canonical?: (b: string) => string): string {
     const src = panSource(pan, recipes, colorSketches);
     const photos = (src?.photos || []).filter((p: any) => p?.data);
     if (photos.length) {
-        const bases = [...(pan?.yarns || []), ...(pan?.kitYarns || [])].map((y: any) => y?.base).filter(Boolean);
-        return photos[dyePhotoIndex(photos, bases, canonical)].data;
+        const yarns = [...(pan?.yarns || []), ...(pan?.kitYarns || [])];
+        return photos[dyePhotoIndex(photos, yarns, canonical)].data;
     }
     return src?.photo || pan?.recipe?.photo || pan?.colorSketch?.photo || '';
 }

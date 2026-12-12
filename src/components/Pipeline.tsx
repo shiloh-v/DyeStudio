@@ -355,13 +355,14 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
         : stocked;
 
     const renderBatchCard = (batch, status) => {
-        // Thumbnail: same pick as dye day (Dry Skeins on this batch's base, then
-        // any Dry Skeins, Final Product, Pan Photo); else the image saved on the batch.
+        // Thumbnail: same pick as dye day (Dry Skeins on this batch's base + size,
+        // then its base, any Dry Skeins, Final Product, Pan Photo); else the image
+        // saved on the batch.
         const recipe = batch.recipeId ? recipes.find(r => r.id === parseInt(batch.recipeId)) : null;
         const recipePhotos = photosOf(recipe);
         const pick = dyePhotoIndex(
             recipePhotos,
-            (batch.yarnDetails || []).map(y => y.base).filter(Boolean),
+            batch.yarnDetails || [],
             b => canonicalYarnRef(b, _yarnCatalog),
         );
         const recipeImageUrl = (pick >= 0 ? recipePhotos[pick].data : '') || batch.recipeImageUrl || recipe?.photo;

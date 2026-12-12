@@ -1279,11 +1279,11 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                                         </div>
                                     </div>
 
-                                    {/* Every photo, starting with the dye-day pick (Dry Skeins on this pan's base, ...) */}
+                                    {/* Every photo, starting with the dye-day pick (Dry Skeins on this pan's base + size, ...) */}
                                     <PanPhotos
                                         photos={dyePhotosFirst(
                                             photosOf(panSource(currentPan, recipes, colorSketches)),
-                                            [...(currentPan.yarns || []), ...(currentPan.kitYarns || [])].map(y => y.base).filter(Boolean),
+                                            [...(currentPan.yarns || []), ...(currentPan.kitYarns || [])],
                                             b => canonicalYarnRef(b, _yarnCatalog),
                                         )}
                                         alt={currentColorName(currentPan, recipes, colorSketches)}
