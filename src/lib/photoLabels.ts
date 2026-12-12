@@ -94,17 +94,24 @@ export function missingPhotos(
 }
 
 // Which photo a Dye Recipes card opens on: a Dry Skeins shot, preferring these
-// bases in order, then any Dry Skeins photo, then the recipe's first photo.
-export const COVER_PHOTO = { label: 'Dry Skeins', bases: ['Luna DK', 'Nova Fingering'] };
+// bases in order and, on each base, the full 100g skein; then any Dry Skeins
+// photo (100g first), then the recipe's first photo.
+export const COVER_PHOTO = { label: 'Dry Skeins', bases: ['Luna DK', 'Nova Fingering'], size: 100 };
 
 export function coverPhotoIndex(photos: Photo[]): number {
     const dry = (p: Photo) => p.label === COVER_PHOTO.label;
+    const full = (p: Photo) => parseFloat(String(p.size)) === COVER_PHOTO.size;
+    const tests: ((p: Photo) => boolean)[] = [];
     for (const base of COVER_PHOTO.bases) {
-        const i = photos.findIndex(p => dry(p) && norm(p.base) === norm(base));
+        const onBase = (p: Photo) => dry(p) && norm(p.base) === norm(base);
+        tests.push(p => onBase(p) && full(p), onBase);
+    }
+    tests.push(p => dry(p) && full(p), dry);
+    for (const test of tests) {
+        const i = photos.findIndex(test);
         if (i >= 0) return i;
     }
-    const i = photos.findIndex(dry);
-    return i >= 0 ? i : 0;
+    return 0;
 }
 
 /**
