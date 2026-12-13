@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DateUtils } from '../lib/dates';
 import { supabase } from '../lib/supabase';
 import { toast } from '../lib/toast';
-import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, MAX_TEXTURED_PANS_PER_BATCH, isTexturedColor, comboLabel, isSpecialtyBase, MICRO_GRAMS, STOCK_BIAS_LABEL, yarnOnOrder, type StockBias, type YarnOrderRow } from '../lib/demand';
+import { TONAL_PAN_GRAMS, TEXTURED_PAN_GRAMS, LAB_TESTS_PER_BATCH, RESERVED_STOCK_RACKS, MAX_TEXTURED_PANS_PER_BATCH, isTexturedColor, comboLabel, isSpecialtyBase, MICRO_GRAMS, STOCK_BIAS_LABEL, yarnOnOrder, yarnOrderLabel, type StockBias, type YarnOrderRow } from '../lib/demand';
 import { promptDialog } from '../lib/dialog';
 import { addOnOrder, arrivalLabel, coverWithOrders, onOrderQty } from '../lib/onOrder';
 import { DYE_LOW_STOCK_GRAMS } from '../lib/lowStock';
@@ -197,6 +197,22 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
         toast(`${created[0].name} added to Dye Sessions as a draft with no date yet. The plan below is rebuilt without it.`, 'success', 7000);
     };
 
+    // Which section shows (tiles at the top).
+    const [section, setSectionState] = useState<string>(() => { try { return localStorage.getItem('plan_section') || 'batches'; } catch { return 'batches'; } });
+    const setSection = (v: string) => { setSectionState(v); try { localStorage.setItem('plan_section', v); } catch { /* ignore */ } };
+    const lowUrgent = suggestions.filter((s) => s.weeksLeft < 2).length;
+    const dyeToBuy = (dyeNeeds.order || []).filter((r) => r.toOrder > 0).length;
+    const shortRacks = plan.batches.filter((b) => {
+        const g = b.filter((p) => p.type === 'pan' || p.type === 'colorLab').length;
+        return Math.ceil(g / 2) + (b.some((p) => p.type === 'gradientTray') ? 1 : 0) < 9;
+    }).length;
+    const sections = [
+        { id: 'batches', icon: '📋', label: 'Batches', value: plan.batches.length ? `${plan.batches.length} ready` : 'None', sub: shortRacks ? `${shortRacks} not full` : plan.batches.length ? 'all full' : '', warn: shortRacks > 0 },
+        { id: 'low', icon: '🧪', label: 'Running low', value: `${new Set(suggestions.map((s) => s.colorway)).size} colors`, sub: lowUrgent ? `${lowUrgent} under 2 weeks` : '', warn: lowUrgent > 0 },
+        { id: 'yarn', icon: '🧶', label: 'Yarn to order', value: toBuy.length ? `${toBuy.length} item${toBuy.length === 1 ? '' : 's'}` : 'Covered ✓', sub: toBuy.length && yarnOrderCost > 0 ? `≈ ${money(yarnOrderCost)}` : '' },
+        { id: 'dye', icon: '🎨', label: 'Dye to order', value: dyeToBuy ? `${dyeToBuy} dye${dyeToBuy === 1 ? '' : 's'}` : 'Covered ✓', sub: '' },
+    ];
+
     if (!D.lines.length) {
         return (
             <div className="space-y-6">
@@ -210,47 +226,42 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
 
     return (
         <div className="space-y-6">
-            <div className="flex flex-wrap justify-between items-start gap-3">
-                <div>
-                    <h2 className="text-2xl font-bold text-gray-900">Plan</h2>
-                    <p className="text-sm text-gray-600 mt-1">
-                        Sales through {DateUtils.formatDate(D.lastDate)}
-                        {' · '}{supply.source === 'shopify'
-                            ? <>stock levels from {DateUtils.formatDate(String(snapshot.importedAt).slice(0, 10))}</>
-                            : <>stock <strong>estimated</strong></>}
-                        {' · '}<button onClick={() => setActiveTab('demand')} className="text-teal-700 underline">update in Shop → Sales</button>
-                    </p>
-                </div>
-                <label className="text-sm text-gray-600 flex items-center gap-2">
-                    Based on the last
-                    <select value={windowIdx} onChange={(e) => setWindowIdx(Number(e.target.value))} className="border border-gray-300 rounded-lg px-2 py-1">
-                        {DEMAND_WINDOWS.map((w, i) => <option key={w.label} value={i}>{w.label.toLowerCase()}</option>)}
-                    </select>
-                    of sales
-                </label>
+            <div>
+                <h2 className="text-2xl font-bold text-gray-900">Plan</h2>
+                <p className="text-sm text-gray-600 mt-1">What to dye next and what to buy, from your Shopify sales.</p>
+                <p className="text-xs text-gray-500 mt-1">
+                    Sales through {DateUtils.formatDate(D.lastDate)}
+                    {' · '}{supply.source === 'shopify'
+                        ? <>stock levels from {DateUtils.formatDate(String(snapshot.importedAt).slice(0, 10))}</>
+                        : <>stock <strong>estimated</strong></>}
+                    {' · '}<button onClick={() => setActiveTab('demand')} className="text-teal-700 underline">update in Shop → Sales</button>
+                </p>
             </div>
 
-                    {/* Dye next */}
-                    <div className="bg-white rounded-lg card-shadow p-6">
-                        <div className="flex flex-wrap justify-between items-center gap-3 mb-1">
-                            <h3 className="text-lg font-semibold">🧪 Dye next</h3>
-                            <label className="text-sm text-gray-600 flex items-center gap-2">
-                                Keep
-                                <input type="number" min={1} max={52} value={targetWeeks}
-                                    onChange={(e) => setTargetWeeks(Math.max(1, Math.min(52, parseInt(e.target.value) || 1)))}
-                                    className="w-16 border border-gray-300 rounded px-2 py-1" />
-                                weeks of stock
-                            </label>
-                            <label className="text-sm text-gray-600 flex items-center gap-2" title="Every active color on every default-base size (no specialty bases or micros), even ones that don't sell. A size with its own minimum in Yarn Bases uses that instead. 0 = only those sizes.">
-                                and at least
-                                <input type="number" min={0} max={20} value={comboMin}
-                                    onChange={(e) => setComboMin(Math.max(0, Math.min(20, parseInt(e.target.value) || 0)))}
-                                    className="w-16 border border-gray-300 rounded px-2 py-1" />
-                                of every combo
-                            </label>
-                        </div>
-                        <p className="text-sm text-gray-500 mb-4">
-                            Based on the last {win.label.toLowerCase()} of sales; <strong>sold-out</strong> colors use their 12-month pace, since a sold-out color can't show recent sales. These feed the batch plan below.{' '}
+            {/* One section at a time: tap a tile. */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {sections.map((t) => (
+                    <button key={t.id} type="button" onClick={() => setSection(t.id)} aria-pressed={section === t.id}
+                        className={`text-left rounded-lg border p-3 ${section === t.id ? 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' : 'border-gray-200 bg-white hover:bg-gray-50'}`}>
+                        <div className="text-xs text-gray-500">{t.icon} {t.label}</div>
+                        <div className="text-lg font-semibold text-gray-900 leading-tight">{t.value}</div>
+                        {t.sub && <div className={`text-xs ${t.warn ? 'text-red-600 font-medium' : 'text-gray-500'}`}>{t.sub}</div>}
+                    </button>
+                ))}
+            </div>
+
+            <PlanSettings edits={edits} setEdits={setEdits} planBases={planBases} toggleBase={saveSettings ? toggleBase : undefined}
+                windowIdx={windowIdx} setWindowIdx={setWindowIdx} targetWeeks={targetWeeks} setTargetWeeks={setTargetWeeks}
+                comboMin={comboMin} setComboMin={setComboMin} winLabel={win.label} />
+
+                    {/* Running low */}
+                    {section === 'low' && <div className="bg-white rounded-lg card-shadow p-6">
+                        <h3 className="text-lg font-semibold mb-1">🧪 Running low</h3>
+                        <p className="text-sm text-gray-600 mb-1">
+                            Colors and sizes that will sell out within <strong>{targetWeeks} weeks</strong> at your pace over the last {win.label.toLowerCase()}{comboMin > 0 && <>, or have fewer than <strong>{comboMin}</strong> in stock</>}. <strong>Dye</strong> = skeins to dye to get back to that. The batches are built from this list.
+                        </p>
+                        <p className="text-xs text-gray-500 mb-4">
+                            <strong>Weeks left</strong> = (on hand + coming) ÷ sold per week. <strong>Sold out</strong> colors use their 12-month pace, since a sold-out color can't show recent sales.{' '}
                             {supply.source === 'shopify'
                                 ? <>On-hand counts from your Shopify stock levels ({DateUtils.formatDateTime(snapshot.importedAt)}).</>
                                 : <>On-hand is <strong>estimated</strong> from Stocked batches minus sales. Use <em>Update stock levels</em> for exact counts.</>}
@@ -315,10 +326,10 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
                                 )}
                             </>
                         )}
-                    </div>
+                    </div>}
 
-                    {/* Restock plan */}
-                    <PlanPreview
+                    {/* Batches */}
+                    {section === 'batches' && <PlanPreview
                         plan={plan}
                         dyeCheck={dyeCheck}
                         yarnCover={yarnCover}
@@ -340,15 +351,16 @@ export function Plan({ sales, batches, recipes, kits, settings, inventory, dyeSe
                         addLabTest={addLabTest}
                         removeLabTest={removeLabTest}
                         planAnyway={planAnyway}
-                        planBases={planBases}
-                        toggleBase={saveSettings ? toggleBase : undefined}
-                    />
+                        vendorOf={(b: string) => String(yarnBases.find((x: any) => x.myName === b)?.supplierName || '').trim() || undefined}
+                    />}
 
                     {/* Yarn to order */}
-                    <YarnToOrder rows={yarnOrder} toBuy={toBuy} total={yarnOrderCost} horizon={D.horizon} yarnMonths={yarnMonths} setYarnMonths={setYarnMonths} pace={pace} setPace={setPace} today={today} onMarkOrdered={saveInventory ? markOrdered : undefined} />
+                    {section === 'yarn' && <YarnToOrder rows={yarnOrder} toBuy={toBuy} total={yarnOrderCost} horizon={D.horizon} yarnMonths={yarnMonths} setYarnMonths={setYarnMonths} pace={pace} setPace={setPace} today={today} onMarkOrdered={saveInventory ? markOrdered : undefined} />}
 
                     {/* Dye to order */}
-                    {plan.batches.length > 0 && <DyeToOrder rows={dyeNeeds.order} checks={dyeCheck} today={today} onMarkOrdered={saveInventory ? markOrdered : undefined} />}
+                    {section === 'dye' && (plan.batches.length > 0
+                        ? <DyeToOrder rows={dyeNeeds.order} checks={dyeCheck} today={today} onMarkOrdered={saveInventory ? markOrdered : undefined} />
+                        : <div className="bg-white rounded-lg card-shadow p-6 text-sm text-gray-600">No batches planned, so no dye needed.</div>)}
         </div>
     );
 }
@@ -389,7 +401,7 @@ function DyeToOrder({ rows, checks, today, onMarkOrdered }: { rows: DyeOrderRow[
     const head = (
         <thead><tr className="text-left text-gray-500 border-b">
             <th className="py-2 pr-4">Dye</th>
-            <th className="py-2 pr-4 text-right" title="Powder the batch plan above uses">This plan</th>
+            <th className="py-2 pr-4 text-right" title="Powder the batches in this plan use">This plan</th>
             <th className="py-2 pr-4 text-right" title="Powder in Inventory after your planned Dye Sessions take theirs">On hand</th>
             <th className="py-2 pr-4 text-right" title={`Enough for the plan, plus back up to the ${DYE_LOW_STOCK_GRAMS} g low-stock line, in jars of the size you last bought`}>To order</th>
             <th className="py-2 text-right" title="From the jar price in Inventory, or its cost per gram">Price</th>
@@ -472,7 +484,7 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
         if (!bySupplier.has(k)) bySupplier.set(k, []);
         bySupplier.get(k)!.push(r);
     });
-    const label = (r: YarnOrderRow) => `${r.base} ${r.hankSize}g`;
+    const label = (r: YarnOrderRow) => yarnOrderLabel(r);
     const orderLine = (r: YarnOrderRow) => ({ itemId: r.itemId, qty: r.packs * r.packSize });
     const copy = async () => {
         const text = [...bySupplier.entries()].map(([sup, rs]) =>
@@ -483,7 +495,7 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
     };
     const Row = ({ r }: { r: YarnOrderRow }) => (
         <tr className="border-b border-gray-100">
-            <td className="py-2 pr-4"><span className="font-medium text-gray-900">{label(r)}</span>{r.sku && <span className="text-xs text-gray-500"> · SKU {r.sku}</span>}</td>
+            <td className="py-2 pr-4"><span className="font-medium text-gray-900">{label(r)}</span>{r.sku && <span className="text-xs text-gray-500"> · SKU {r.sku}</span>}{r.vendorName && r.vendorName !== r.base && <div className="text-xs text-gray-500">your {r.base}</div>}</td>
             <td className="py-2 pr-4 text-right tabular-nums">{r.forDyeNext || '—'}</td>
             <td className="hidden sm:table-cell py-2 pr-4 text-right tabular-nums">{r.forPlanned || '—'}</td>
             <td className="hidden sm:table-cell py-2 pr-4 text-right tabular-nums">{r.forProjected || '—'}</td>
@@ -505,7 +517,7 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
         <thead>
             <tr className="text-left text-gray-500 border-b">
                 <th className="py-2 pr-4">Base · size</th>
-                <th className="py-2 pr-4 text-right" title="Skeins the batch plan below needs (pans + gradient trays)">This plan</th>
+                <th className="py-2 pr-4 text-right" title="Skeins the batches in this plan need (pans + gradient trays)">This plan</th>
                 <th className="hidden sm:table-cell py-2 pr-4 text-right" title="Skeins your already-planned dye sessions need">Sessions</th>
                 <th className="hidden sm:table-cell py-2 pr-4 text-right" title="Typical batches projected for the rest of the stock-up period, in your overall sales mix">Projected</th>
                 <th className="hidden sm:table-cell py-2 pr-4 text-right" title="Low-stock minimum set on the Inventory item">Keep</th>
@@ -537,10 +549,10 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
                     : <button onClick={() => setPace(null)} className="text-xs text-teal-700 hover:underline">use history ({horizon.historyPace})</button>}
             </div>
             <p className="text-sm text-gray-500 mb-4">
-                {horizon.horizonBatches} batch{horizon.horizonBatches === 1 ? '' : 'es'}: {horizon.upcomingSessions} already planned in Dye Sessions + {horizon.planBatches} from the plan above
+                {horizon.horizonBatches} batch{horizon.horizonBatches === 1 ? '' : 'es'}: {horizon.upcomingSessions} already planned in Dye Sessions + {horizon.planBatches} from Batches
                 {horizon.projectedBatches > 0 && <> + <strong>{horizon.projectedBatches} projected</strong> (typical batches in your overall sales mix)</>}.
                 {horizon.planBeyond > 0 && <> The plan's last {horizon.planBeyond} batch{horizon.planBeyond === 1 ? ' is' : 'es are'} past this window and not in the order yet.</>}
-                Plus each item's low-stock minimum, minus what's in Inventory and already on order, rounded up to the pack sizes in Yarn Bases.
+                {' '}Plus each item's low-stock minimum, minus what's in Inventory and already on order, rounded up to the pack sizes in Yarn Bases.
             </p>
             {rows.length === 0 ? <p className="text-sm text-gray-600">Nothing planned, so no yarn needed.</p> : (
                 <>
@@ -570,24 +582,47 @@ function YarnToOrder({ rows, toBuy, total, horizon, yarnMonths, setYarnMonths, p
     );
 }
 
-/** The auto-built batch plan: batches → colorway pairs (+ gradient tray), editable before drafting. */
-function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway, planBases = [], toggleBase = undefined }) {
-    const [labPick, setLabPick] = useState('');
-    const sumYarns = (pans: any[]) => {
-        const m = new Map<string, number>();
-        pans.forEach((p) => (p.yarns || []).forEach((y) => m.set(`${y.base} ${y.hankSize}g`, (m.get(`${y.base} ${y.hankSize}g`) || 0) + y.quantity)));
-        return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n}× ${k}`).join(' · ');
-    };
-    // Top-up skeins are listed in each pan's notes as "+N× Base Size".
-    const extraCount = (pans: any[]): number => pans.reduce((t: number, p: any) => {
-        const found: string[] = String(p.notes || '').match(/\+(\d+)×/g) || [];
-        return t + found.reduce((n: number, m: string) => n + parseInt(m.slice(1)), 0);
-    }, 0);
-    const options = [...recipes].filter((r) => !r.retired).map((r) => r.name).filter((n) => n && !planColorways.includes(n)).sort((a, b) => a.localeCompare(b));
+/** Everything that steers the plan, in one collapsible panel. */
+function PlanSettings({ edits, setEdits, planBases, toggleBase, windowIdx, setWindowIdx, targetWeeks, setTargetWeeks, comboMin, setComboMin, winLabel }) {
+    const on = planBases.filter((b) => b.on);
+    const summary = [
+        `last ${winLabel.toLowerCase()} of sales`,
+        `keep ${targetWeeks} weeks`,
+        comboMin > 0 ? `at least ${comboMin} of every combo` : '',
+        STOCK_BIAS_LABEL[edits.stockBias || 'balanced'],
+        edits.fill ? 'fill pans' : 'pans not topped up',
+        on.length ? `plan with ${on.map((b) => b.name).join(', ')}` : '',
+    ].filter(Boolean).join(' · ');
     return (
-        <div className="bg-white rounded-lg card-shadow p-6">
-            <div className="flex flex-wrap justify-between items-center gap-3 mb-1">
-                <h3 className="text-lg font-semibold">📋 Batch plan</h3>
+        <details className="bg-white rounded-lg card-shadow p-4">
+            <summary className="cursor-pointer text-sm">
+                <span className="font-semibold text-gray-800">⚙️ Settings</span>
+                <span className="text-gray-500"> · {summary}</span>
+            </summary>
+            <div className="mt-4 space-y-4 text-sm text-gray-600">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                    <label className="flex items-center gap-2">
+                        Based on the last
+                        <select value={windowIdx} onChange={(e) => setWindowIdx(Number(e.target.value))} className="border border-gray-300 rounded-lg px-2 py-1">
+                            {DEMAND_WINDOWS.map((w, i) => <option key={w.label} value={i}>{w.label.toLowerCase()}</option>)}
+                        </select>
+                        of sales
+                    </label>
+                    <label className="flex items-center gap-2" title="A color/size counts as running low when it would sell out within this many weeks at its recent pace.">
+                        Keep
+                        <input type="number" min={1} max={52} value={targetWeeks}
+                            onChange={(e) => setTargetWeeks(Math.max(1, Math.min(52, parseInt(e.target.value) || 1)))}
+                            className="w-16 border border-gray-300 rounded px-2 py-1" />
+                        weeks of stock
+                    </label>
+                    <label className="flex items-center gap-2" title="Every active color on every base/size you plan with (no micros), even ones that don't sell. A size with its own minimum in Yarn Bases uses that instead. 0 = off.">
+                        and at least
+                        <input type="number" min={0} max={20} value={comboMin}
+                            onChange={(e) => setComboMin(Math.max(0, Math.min(20, parseInt(e.target.value) || 0)))}
+                            className="w-16 border border-gray-300 rounded px-2 py-1" />
+                        of every combo
+                    </label>
+                </div>
                 <div className="flex flex-wrap items-center gap-4">
                     <div className="text-sm text-gray-600 flex items-center gap-2" title="How much your undyed yarn on hand steers the plan. Demand always decides which colors get dyed and the skeins they need; this sways the rest: each batch's second yarn combo, the top-up skeins that fill pans, and which best sellers take spare racks.">
                         <span>Plan for</span>
@@ -609,7 +644,7 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                         Fill pans
                     </label>
                 </div>
-            </div>
+                <div>
             <p className="text-xs text-gray-500 mb-2">{STOCK_BIAS_HELP[edits.stockBias || 'balanced']}</p>
             {planBases.length > 0 && (
                 <div className="mb-3 text-sm" title="Only these bases and sizes are dyed automatically: pan fill, sales mixes, yarn to order. Sales on the others still count; those colors are planned on what's on. Same switches as in Yarn Bases.">
@@ -638,58 +673,38 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                     </div>
                 </div>
             )}
-            <p className="text-sm text-gray-500 mb-4">
-                Built automatically from Dye next: each colorway as a pair of pans (2 × 400g tonal, 2 × 300g variegated/speckled), 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch (picked so the racks can fill: a combo your colors already have plenty of can't take their top-up pairs), plus a gradient tray while dyes still need one. Each size is dyed up to its restock range (minis 5–12, 50g 6–10, 100g 4–8 in stock, counting what's on hand and coming); a pair goes up to 2 skeins over only when nothing else fills it, and its pans say so. Every rack gets filled: batches that fit together are merged, free racks take top-up pairs (within the range first, then up to 2 over), and if a batch's combos can't fill all 9 racks it switches to bases/sizes that can, moving colors that don't fit to a batch of their own. Untested Color Lab sketches can fill racks too (before anything goes over the range), at most 2 per batch. A lab pair goes on any Nova Fingering size plus any Luna DK size the batch dyes (both bases in the pair; 10× 20g + 8× 50g when it's Nova Fingering 20g + Luna DK 50g). Nothing is ever planned past 2 skeins over a size's range (e.g. 10 for 100g); if that leaves a rack empty, the batch says so. Best sellers lead; {RESERVED_STOCK_RACKS} racks per batch go to colors that are only below your stock minimums, emptiest first, so every color gets stocked in turn. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
-            </p>
-            {plan.blocked?.length > 0 && (
-                <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
-                    <div className="font-semibold text-amber-900 mb-1">⏸ Waiting for sales — stock is near the top of the range</div>
-                    <p className="text-amber-900 mb-2">
-                        These colors can't fill a full pair (with at most 2 yarn combos) without going past the top of a size's restock range. They come back on their own as their stock sells and makes room.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                        {plan.blocked.map((c) => (
-                            <span key={c} className="bg-white border border-amber-200 rounded px-2 py-1 text-amber-900">{c}</span>
-                        ))}
-                    </div>
                 </div>
-            )}
-            {plan.unplanned?.length > 0 && (
-                <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
-                    <div className="font-semibold text-amber-900 mb-1">⚠️ Not planned — nothing to fill the pans with</div>
-                    <p className="text-amber-900 mb-2">
-                        {edits.fill
-                            ? "These colors have no sales mix or catalog sizes on a default base to fill a pair with, so they weren't given pans. Add their yarn by hand in Dye Sessions after creating the drafts."
-                            : 'With "Fill pans" off, these colors have no sized demand to put in a pair. Turn fill on, or add their yarn by hand in Dye Sessions.'}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                        {plan.unplanned.map((c) => (
-                            <span key={c} className="inline-flex items-center gap-1 bg-white border border-amber-200 rounded px-2 py-1 text-amber-900">
-                                {c}
-                                <button type="button" onClick={() => removeColorway(c)} className="ml-1 px-1.5 text-amber-700 hover:text-amber-900" aria-label={`Remove ${c} from the plan`}>✕</button>
-                            </span>
-                        ))}
-                    </div>
-                </div>
-            )}
-            {plan.adjust.length > 0 && (
-                <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
-                    <div className="font-semibold text-amber-900 mb-1">⏭ Already scheduled — dye more in a later batch</div>
-                    <p className="text-amber-900 mb-2">These base/sizes are already in an upcoming session (one pair per color per batch), so more of them waits for a later batch. The colors' other base/sizes are planned in new batches above. Quantities are at least your minimums. They aren't in the yarn order yet.</p>
-                    <ul className="list-none m-0 p-0 space-y-1">
-                        {(Object.entries(plan.adjust.reduce((m: Record<string, any[]>, a) => {
-                            const k = `${a.sessionName}|${a.date}`;
-                            (m[k] ||= []).push(a);
-                            return m;
-                        }, {} as Record<string, any[]>)) as [string, any[]][]).map(([k, items]) => (
-                            <li key={k}>
-                                <span className="font-medium text-amber-900">After {items[0].sessionName}{items[0].date ? ` (${DateUtils.formatDate(items[0].date)})` : ''}:</span>{' '}
-                                <span className="text-amber-900">{items.map((a) => `${a.colorway} · ${a.qty}× ${a.base} ${a.hankSize}g${a.soldOut ? ' (sold out)' : ''}`).join('; ')}</span>
-                            </li>
-                        ))}
-                    </ul>
-                </div>
-            )}
+            </div>
+        </details>
+    );
+}
+
+/** The auto-built batch plan: batches → colorway pairs (+ gradient tray), editable before drafting. */
+function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits, setEdits, edited, resetPlan, removeColorway, addColorway, addPick, setAddPick, recipes, onCreate, saving, labCandidates, labIds, addLabTest, removeLabTest, planAnyway, vendorOf = (_b: string): string | undefined => undefined }) {
+    const [labPick, setLabPick] = useState('');
+    const sumYarns = (pans: any[]) => {
+        const m = new Map<string, number>();
+        pans.forEach((p) => (p.yarns || []).forEach((y) => m.set(`${y.base} ${y.hankSize}g`, (m.get(`${y.base} ${y.hankSize}g`) || 0) + y.quantity)));
+        return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n}× ${k}`).join(' · ');
+    };
+    // Top-up skeins are listed in each pan's notes as "+N× Base Size".
+    const extraCount = (pans: any[]): number => pans.reduce((t: number, p: any) => {
+        const found: string[] = String(p.notes || '').match(/\+(\d+)×/g) || [];
+        return t + found.reduce((n: number, m: string) => n + parseInt(m.slice(1)), 0);
+    }, 0);
+    const options = [...recipes].filter((r) => !r.retired).map((r) => r.name).filter((n) => n && !planColorways.includes(n)).sort((a, b) => a.localeCompare(b));
+    return (
+        <div className="bg-white rounded-lg card-shadow p-6">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-1">
+                <h3 className="text-lg font-semibold">📋 Batches</h3>
+            </div>
+            <p className="text-sm text-gray-600 mb-2">Ready-to-dye batches built from <strong>Running low</strong>: 9 oven racks each, every color as a pair of pans. Remove or add colors, then add batches to Dye Sessions (everything stays editable there).</p>
+            <details className="mb-4 text-sm text-gray-500">
+                <summary className="cursor-pointer text-teal-700">How batches are built</summary>
+                <p className="mt-2">
+                Built automatically from Running low: each colorway as a pair of pans (2 × 400g tonal, 2 × 300g variegated/speckled), 9 racks per batch, at most 2 yarn combos (base + size, e.g. Nova Fingering 20g + Luna DK 50g) per batch (picked so the racks can fill: a combo your colors already have plenty of can't take their top-up pairs), plus a gradient tray while dyes still need one. Each size is dyed up to its restock range (minis 5–12, 50g 6–10, 100g 4–8 in stock, counting what's on hand and coming); a pair goes up to 2 skeins over only when nothing else fills it, and its pans say so. Every rack gets filled: batches that fit together are merged, free racks take top-up pairs (within the range first, then up to 2 over), and if a batch's combos can't fill all 9 racks it switches to bases/sizes that can, moving colors that don't fit to a batch of their own. Untested Color Lab sketches can fill racks too (before anything goes over the range), at most 2 per batch. A lab pair goes on any Nova Fingering size plus any Luna DK size the batch dyes (both bases in the pair; 10× 20g + 8× 50g when it's Nova Fingering 20g + Luna DK 50g). Nothing is ever planned past 2 skeins over a size's range (e.g. 10 for 100g); if that leaves a rack empty, the batch says so. Best sellers lead; {RESERVED_STOCK_RACKS} racks per batch go to colors that are only below your stock minimums, emptiest first, so every color gets stocked in turn. Batches your undyed yarn already covers come first. Pans are listed in dye order: speckled, then variegated, then tonal, each lightest to darkest. Remove or add colorways, then create the drafts. Everything stays editable in Dye Sessions.
+                </p>
+            </details>
             {plan.batches.length === 0 ? (
                 <div className="text-sm text-gray-600 bg-gray-50 rounded-lg p-4">
                     <p>Nothing is running low right now. 🎉 A good time to test Color Lab sketches.</p>
@@ -724,8 +739,8 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                                             const missing = ys.filter((y) => y.qty - y.ordered > 0);
                                             const ordered = ys.filter((y) => y.ordered > 0);
                                             return (<>
-                                                {missing.length > 0 && <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough undyed yarn in Inventory yet (after planned sessions and earlier batches). See Yarn to order.">Need {missing.map((y) => `${y.qty - y.ordered}× ${y.base} ${y.hankSize}g`).join(', ')}</span>}
-                                                {ordered.length > 0 && <span className="ml-2 text-xs bg-blue-50 text-blue-800 rounded px-1.5 py-0.5" title="Not here yet, but on order in Inventory. Dye this batch once it arrives.">📦 Waiting on {ordered.map((y) => `${y.ordered}× ${y.base} ${y.hankSize}g`).join(', ')} (on order)</span>}
+                                                {missing.length > 0 && <span className="ml-2 text-xs bg-amber-50 text-amber-800 rounded px-1.5 py-0.5" title="Not enough undyed yarn in Inventory yet (after planned sessions and earlier batches). See Yarn to order.">Need {missing.map((y) => `${y.qty - y.ordered}× ${yarnOrderLabel({ ...y, vendorName: vendorOf(y.base) })}`).join(', ')}</span>}
+                                                {ordered.length > 0 && <span className="ml-2 text-xs bg-blue-50 text-blue-800 rounded px-1.5 py-0.5" title="Not here yet, but on order in Inventory. Dye this batch once it arrives.">📦 Waiting on {ordered.map((y) => `${y.ordered}× ${yarnOrderLabel({ ...y, vendorName: vendorOf(y.base) })}`).join(', ')} (on order)</span>}
                                             </>);
                                         })()}
                                         {(() => {
@@ -820,6 +835,57 @@ function PlanPreview({ plan, dyeCheck, yarnCover, dyeCover, planColorways, edits
                     className="ml-auto bg-teal-600 text-white px-4 py-2 rounded-lg hover:bg-teal-700 font-medium disabled:opacity-40">
                     Create {plan.batches.length || ''} draft batch{plan.batches.length === 1 ? '' : 'es'}
                 </button>
+            </div>
+            <div className="mt-6 space-y-4">
+            {plan.blocked?.length > 0 && (
+                <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
+                    <div className="font-semibold text-amber-900 mb-1">⏸ Waiting for sales — stock is near the top of the range</div>
+                    <p className="text-amber-900 mb-2">
+                        These colors can't fill a full pair (with at most 2 yarn combos) without going past the top of a size's restock range. They come back on their own as their stock sells and makes room.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        {plan.blocked.map((c) => (
+                            <span key={c} className="bg-white border border-amber-200 rounded px-2 py-1 text-amber-900">{c}</span>
+                        ))}
+                    </div>
+                </div>
+            )}
+            {plan.unplanned?.length > 0 && (
+                <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
+                    <div className="font-semibold text-amber-900 mb-1">⚠️ Not planned — nothing to fill the pans with</div>
+                    <p className="text-amber-900 mb-2">
+                        {edits.fill
+                            ? "These colors have no sales mix or catalog sizes on a default base to fill a pair with, so they weren't given pans. Add their yarn by hand in Dye Sessions after creating the drafts."
+                            : 'With "Fill pans" off, these colors have no sized demand to put in a pair. Turn fill on, or add their yarn by hand in Dye Sessions.'}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        {plan.unplanned.map((c) => (
+                            <span key={c} className="inline-flex items-center gap-1 bg-white border border-amber-200 rounded px-2 py-1 text-amber-900">
+                                {c}
+                                <button type="button" onClick={() => removeColorway(c)} className="ml-1 px-1.5 text-amber-700 hover:text-amber-900" aria-label={`Remove ${c} from the plan`}>✕</button>
+                            </span>
+                        ))}
+                    </div>
+                </div>
+            )}
+            {plan.adjust.length > 0 && (
+                <div className="mb-4 border border-amber-200 bg-amber-50 rounded-lg p-4 text-sm">
+                    <div className="font-semibold text-amber-900 mb-1">⏭ Already in an upcoming session</div>
+                    <p className="text-amber-900 mb-2">These colors and sizes are already being dyed in a session you planned, so they're not in the batches above. Once that session is dyed, plan more of them if they still sell (not in the yarn order yet).</p>
+                    <ul className="list-none m-0 p-0 space-y-1">
+                        {(Object.entries(plan.adjust.reduce((m: Record<string, any[]>, a) => {
+                            const k = `${a.sessionName}|${a.date}`;
+                            (m[k] ||= []).push(a);
+                            return m;
+                        }, {} as Record<string, any[]>)) as [string, any[]][]).map(([k, items]) => (
+                            <li key={k}>
+                                <span className="font-medium text-amber-900">After {items[0].sessionName}{items[0].date ? ` (${DateUtils.formatDate(items[0].date)})` : ''}:</span>{' '}
+                                <span className="text-amber-900">{items.map((a) => `${a.colorway} · ${a.qty}× ${a.base} ${a.hankSize}g${a.soldOut ? ' (sold out)' : ''}`).join('; ')}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
             </div>
         </div>
     );
