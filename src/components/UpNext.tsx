@@ -1026,48 +1026,55 @@ export function UpNext({ dyeSessions, saveDyeSessions, batches, saveBatches, inv
                             {/* Current Pan/Tray Details */}
                             <div className="queue-pan-card bg-gradient-to-br from-teal-50 to-blue-50 rounded-lg card-shadow p-6 border-2 border-teal-300">
                                 {currentPan.type === 'gradientTray' ? (
-                                    // Gradient Tray Display
-                                    <>
-                                        <div className="mb-4">
-                                            <div className="flex gap-4 items-start">
-                                                <div 
-                                                    className="w-32 h-32 rounded-lg border-2 flex items-center justify-center flex-shrink-0"
-                                                    style={{
-                                                        background: `linear-gradient(to right, ${(() => {
-                                                            const dye = findDyeItem(inventory, currentPan.gradientDye);
-                                                            return dye?.color || '#0d9488';
-                                                        })()}15, ${(() => {
-                                                            const dye = findDyeItem(inventory, currentPan.gradientDye);
-                                                            return dye?.color || '#0d9488';
-                                                        })()}60, ${(() => {
-                                                            const dye = findDyeItem(inventory, currentPan.gradientDye);
-                                                            return dye?.color || '#0d9488';
-                                                        })()})`
-                                                    }}
-                                                >
-                                                    <span className="text-5xl">🎨</span>
-                                                </div>
-                                                <div className="flex-1">
-                                                    <h3 className="text-2xl font-bold text-gray-900 mb-1">
+                                    // Gradient Tray Display — all 10 cups with their dye amounts on
+                                    // one screen, buttons and notes right under (no scrolling on dye day).
+                                    (() => {
+                                        const dyeColor = findDyeItem(inventory, currentPan.gradientDye)?.color || '#0d9488';
+                                        const hank = parseFloat(currentPan.gradientHankSize) || 0;
+                                        const depths = (currentPan.depths || []).map(d => parseFloat(d) || 0);
+                                        const maxDepth = Math.max(...depths, 0) || 1;
+                                        // 1% stock solution: (hank g × depth%) ÷ 100 g of powder = hank × depth ml.
+                                        const mlFor = (d) => hank * d;
+                                        const fmt = (n) => String(Math.round(n * 100) / 100);
+                                        const totalMl = depths.reduce((s, d) => s + mlFor(d), 0);
+                                        // Hex alpha so each cup's swatch deepens with its depth.
+                                        const alpha = (d) => Math.round(255 * Math.max(0.1, Math.sqrt(d / maxDepth))).toString(16).padStart(2, '0');
+                                        return (
+                                            <>
+                                                <div className="mb-3">
+                                                    <h3 className="text-2xl font-bold text-gray-900 leading-tight">
                                                         🎨 Gradient Tray - {currentPan.gradientDye}
                                                     </h3>
-                                                    <p className="text-teal-700 font-medium mb-2">
-                                                        Tray #{currentPanIndex + 1} • 10 colors • {currentPan.gradientYarnBase} ({currentPan.gradientHankSize}g)
+                                                    <p className="text-teal-700 font-medium">
+                                                        Tray #{currentPanIndex + 1} • {depths.length} cups • {depths.length}× {currentPan.gradientYarnBase} ({currentPan.gradientHankSize}g each)
                                                     </p>
-                                                    <div className="flex gap-1 mt-2 flex-wrap">
-                                                        {currentPan.depths.map((depth, i) => (
-                                                            <div key={i} className="text-xs bg-white px-2 py-1 rounded border font-medium">
-                                                                {depth}%
+                                                </div>
+
+                                                <div className="bg-white rounded-lg p-3">
+                                                    <div className="flex flex-wrap justify-between items-baseline gap-x-3 mb-2">
+                                                        <h4 className="font-semibold text-gray-900">Dye per cup <span className="text-sm font-normal text-gray-500">(ml of 1% stock, one {currentPan.gradientHankSize}g skein each)</span></h4>
+                                                        <span className="text-sm text-gray-600">Total: <span className="font-semibold text-blue-700">{fmt(totalMl)}ml</span></span>
+                                                    </div>
+                                                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                                        {depths.map((d, i) => (
+                                                            <div key={i} className="rounded-lg border border-gray-200 overflow-hidden">
+                                                                <div className="h-6" style={{ background: `${dyeColor}${alpha(d)}` }} />
+                                                                <div className="px-2 py-1.5 text-center">
+                                                                    <div className="text-xs text-gray-500">Cup {i + 1} · {String(Math.round(d * 10000) / 10000)}%</div>
+                                                                    <div className="text-xl font-bold text-blue-700 leading-tight">{fmt(mlFor(d))}ml</div>
+                                                                </div>
                                                             </div>
                                                         ))}
                                                     </div>
                                                 </div>
-                                            </div>
-                                        </div>
 
-                                        {panNav()}
-                                        {notesBox([currentPanIndex])}
-                                    </>
+                                                <div className="mt-4">
+                                                    {panNav()}
+                                                </div>
+                                                {notesBox([currentPanIndex])}
+                                            </>
+                                        );
+                                    })()
                                 ) : currentPan.type === 'dyeSquareTray' ? (
                                     // Dye Square Tray Display
                                     <>
