@@ -486,6 +486,7 @@ export interface YarnOrderRow {
     itemId?: string | number; // Inventory item "Mark ordered" adds to
     short: number;        // skeins to buy (after what's on order)
     supplier?: string;
+    vendorName?: string;  // the supplier's name for the base (Yarn Bases), e.g. "W2D4 Merino DK SW"
     sku?: string;
     packSize: number;
     packPrice?: number;
@@ -497,6 +498,9 @@ export interface YarnOrderRow {
  * What undyed yarn to buy: (dye-next + planned sessions + keep-minimum) −
  * undyed skeins on hand, per base + size, rounded up to the supplier's pack.
  */
+/** A yarn order line as the supplier lists it: their base name (else yours) + size. */
+export const yarnOrderLabel = (r: { base: string; hankSize: number; vendorName?: string }) => `${r.vendorName || r.base} ${r.hankSize}g`;
+
 export function yarnToOrder(
     suggestions: { base?: string; hankSize?: number; suggest: number }[],
     plannedByBaseSize: Map<string, number>,
@@ -532,7 +536,7 @@ export function yarnToOrder(
         rows.push({
             base, hankSize, forDyeNext: v.dye, forPlanned: v.planned, forProjected: v.projected, keep, have,
             onOrder, arrives, itemId: items[0]?.id, short,
-            supplier: entry?.supplier, sku: size?.sku, packSize, packPrice, packs,
+            supplier: entry?.supplier, vendorName: String(entry?.supplierName || '').trim() || undefined, sku: size?.sku, packSize, packPrice, packs,
             cost: packPrice != null ? packs * packPrice : 0,
         });
     });
