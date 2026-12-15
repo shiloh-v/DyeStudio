@@ -471,6 +471,7 @@ export function YarnDyeManager() {
                         batches={batches} 
                         saveBatches={saveBatches} 
                         recipes={recipes}
+                        saveRecipes={saveRecipes}
                         inventory={inventory}
                         saveInventory={saveInventory}
                         settings={settings}

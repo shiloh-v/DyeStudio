@@ -51,6 +51,7 @@ const FIELD_LABELS: Record<string, string> = {
   citricAcidPerBatch: 'Citric acid per batch',
   aliases: 'Old names',
   retired: 'Retired',
+  wallSamples: 'Wall samples',
 };
 // Bookkeeping, not recipe content.
 const SKIP = new Set(['id', 'user_id', 'recipe_id', 'created', 'photo', 'photos', 'ingredients', 'colorSolutions', '_aliasText']);

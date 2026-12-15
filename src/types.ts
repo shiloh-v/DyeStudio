@@ -32,6 +32,7 @@ export interface Recipe {
   created?: string;
   aliases?: string[];   // old names (recorded on rename) — still matched in Shopify sales, stock, kits
   retired?: boolean;    // keeps sales history, never planned
+  wallSamples?: string[]; // bases this color has a mini on the sample wall (see lib/wallSamples.ts)
   [key: string]: any;
 }
 
@@ -272,5 +273,7 @@ export interface Settings {
   shopifyMap?: Record<string, { kind?: 'colorway' | 'kit' | 'mixed' | 'oneoff' | 'ignore' | 'improv' | 'seconds'; recipeId?: number; kitId?: number; base?: string; hankSize?: number }>;
   shopifyInventory?: { importedAt: string; rows: { name: string; sku: string; available: number }[] } | null;
   // Recipe photo types, in dropdown order; see src/lib/photoLabels.ts.
+  // Bases that get a wall-sample mini of every color (lib/wallSamples.ts); default Nova Fingering + Luna DK.
+  wallSampleBases?: string[];
   photoLabels?: { name: string; remind?: 'dyeDay' | 'labeling' | 'labeled' | null; perBase?: boolean; perSize?: boolean; colorType?: string | null }[];
 }
