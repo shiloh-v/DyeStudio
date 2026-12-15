@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { DateUtils, byPlannedDate } from '../lib/dates';
-import { isStocked, isSessionFinished, isLoss } from '../lib/batches';
+import { isStocked, isSessionFinished, isLoss, isOffShelf } from '../lib/batches';
 import { needsOrder } from '../lib/onOrder';
 import { demandSummary, periodStats } from '../lib/demandSummary';
 import { byColorway, isResolved, normText, resolveName, windowUnits, yarnOrderLabel } from '../lib/demand';
@@ -139,7 +139,7 @@ export function Today({ recipes, inventory, batches, sales, kits, settings, dyeS
     const prev = periodStats(D.lines, D.units, today, 30, 30);
     const delta = (a: number, b: number) => (b > 0 ? Math.round(((a - b) / b) * 100) : null);
     const top = byColorway(windowUnits(D.units, today, 30)).slice(0, 5);
-    const stockedSkeins = batches.filter((b) => isStocked(b) && !isLoss(b)).length;
+    const stockedSkeins = batches.filter((b) => isStocked(b) && !isOffShelf(b)).length;
 
     const dateLabel = new Date(today + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
