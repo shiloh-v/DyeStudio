@@ -13,6 +13,7 @@ import { toast } from '../lib/toast';
 import { RecipeHistory } from './RecipeHistory';
 import { photoLabelNames, isPerBase, isPerSize, coverPhotoIndex } from '../lib/photoLabels';
 import { sizeLabel } from '../lib/sizes';
+import { wallSampleBases, hasWallSample, missingWallSamples, withWallSample } from '../lib/wallSamples';
 
 export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [], batches = [], kits = [], dyeSessions = [], gradients = [] }) {
     // Shopify sales per colorway (window set on Plan / Sales) for card badges + sorting.
@@ -32,6 +33,8 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const [editingId, setEditingId] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
     const [filterColorType, setFilterColorType] = useState('all');
+    const [missingWallOnly, setMissingWallOnly] = useState(false);
+    const wallBases = wallSampleBases(settings);
     const [sortBy, setSortBy] = useState('name');
     const fileInputRef = React.useRef(null);
     const cameraInputRef = React.useRef(null);
@@ -112,6 +115,18 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
             saveRecipes([...recipes, { ...record, recipeId, id: Date.now() }]);
         }
         resetForm();
+    };
+
+    // Mark a color's wall mini on a base as hung (or take it off). The column
+    // comes from sql/recipes-wall-samples.sql.
+    const toggleWallSample = async (recipe, base) => {
+        const on = !hasWallSample(recipe, base, settings);
+        const { error } = await supabase.from('recipes').select('wallSamples').limit(1);
+        if (error) {
+            toast('Run sql/recipes-wall-samples.sql in Supabase first, so wall samples are saved.', 'error', 9000);
+            return;
+        }
+        saveRecipes(recipes.map(r => r.id === recipe.id ? withWallSample(r, base, on, settings) : r));
     };
 
     // The aliases/retired columns come from sql/recipes-aliases-retired.sql.
@@ -252,6 +267,7 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
     const filteredRecipes = recipes
         .filter(r => r.name.toLowerCase().includes(searchTerm.toLowerCase()))
         .filter(r => filterColorType === 'all' || r.colorType === filterColorType)
+        .filter(r => !missingWallOnly || missingWallSamples(r, settings).length > 0)
         .sort((a, b) => {
             if (sortBy === 'name') {
                 return a.name.localeCompare(b.name);
@@ -320,6 +336,15 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
                     </select>
                 </div>
             </div>
+            {wallBases.length > 0 && (() => {
+                const missing = recipes.filter(r => missingWallSamples(r, settings).length > 0).length;
+                return (
+                    <label className="flex items-center gap-2 text-sm text-gray-700 -mt-2">
+                        <input type="checkbox" checked={missingWallOnly} onChange={(e) => setMissingWallOnly(e.target.checked)} />
+                        Only colors missing a wall sample ({missing})
+                    </label>
+                );
+            })()}
 
             {/* Form */}
             {showForm && (
@@ -767,7 +792,7 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
             {/* Recipe List */}
             <div className="grid md:grid-cols-3 lg:grid-cols-4 gap-4">
                 {filteredRecipes.map(recipe => (
-                    <RecipeCard key={recipe.id} recipe={recipe} inventory={inventory} demand={demand} onEdit={editRecipe} onDelete={deleteRecipe} />
+                    <RecipeCard key={recipe.id} recipe={recipe} inventory={inventory} demand={demand} onEdit={editRecipe} onDelete={deleteRecipe} wallBases={wallBases} settings={settings} onToggleWall={toggleWallSample} />
                 ))}
             </div>
 
@@ -783,7 +808,7 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
 
 // One recipe card. Its own component so each card's expand/photo state is a
 // real hook keyed by recipe id (hooks inside .map() crash when the list changes).
-function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
+function RecipeCard({ recipe, inventory, demand, onEdit, onDelete, wallBases = [], settings, onToggleWall }) {
     const [expanded, setExpanded] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
     // Build photos array from legacy or new format
@@ -846,6 +871,24 @@ function RecipeCard({ recipe, inventory, demand, onEdit, onDelete }) {
                 </button>
             </div>
         </div>
+        {/* Wall samples: a mini of this color on each wall base. Tap to mark it hung. */}
+        {wallBases.length > 0 && !recipe.retired && (
+            <div className="-mt-1 mb-3 flex flex-wrap items-center gap-1 text-xs">
+                <span className="text-gray-500">🧱 Wall:</span>
+                {wallBases.map((b) => {
+                    const has = hasWallSample(recipe, b, settings);
+                    return (
+                        <button key={b} type="button" onClick={() => onToggleWall(recipe, b)}
+                            title={has ? `${b} mini is on the wall. Tap if it isn't.` : `No ${b} mini on the wall yet. Tap once it's hung.`}
+                            className={`rounded px-1.5 py-0.5 font-medium border ${has
+                                ? 'bg-teal-50 text-teal-700 border-teal-200'
+                                : 'bg-white text-amber-700 border-amber-300 border-dashed'}`}>
+                            {has ? '✓' : '○'} {b}
+                        </button>
+                    );
+                })}
+            </div>
+        )}
         {demand?.low.has(recipe.name) && (() => {
             const rows = demand.low.get(recipe.name)!;
             const shown = rows.slice(0, 3);

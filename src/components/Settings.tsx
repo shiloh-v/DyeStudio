@@ -3,6 +3,7 @@ import { confirmDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
 import { chemSettings, OVEN_SPACES } from '../lib/chemicals';
 import { photoLabels, type PhotoLabel, type PhotoRemind } from '../lib/photoLabels';
+import { wallSampleBases, missingWallSamples } from '../lib/wallSamples';
 import { disposableUsage, findDisposableItem, DISPOSABLE_ROLES, DISPOSABLE_NEW_ITEM, DISPOSABLE_LABEL } from '../lib/disposables';
 
 export function Settings({ settings, saveSettings, inventory, saveInventory, recipes = [], saveRecipes, darkMode, toggleDark }) {
@@ -275,6 +276,8 @@ export function Settings({ settings, saveSettings, inventory, saveInventory, rec
             </div>
 
             <PhotoTypes settings={settings} saveSettings={saveSettings} recipes={recipes} saveRecipes={saveRecipes} />
+
+            <WallSamples settings={settings} saveSettings={saveSettings} recipes={recipes} />
 
             <div className="bg-white rounded-lg card-shadow p-6">
                 <h3 className="text-lg font-semibold mb-4">Manage Dropdown Options</h3>
@@ -581,6 +584,46 @@ function PhotoTypes({ settings, saveSettings, recipes, saveRecipes }) {
                     Add
                 </button>
             </div>
+        </div>
+    );
+}
+
+// Which yarn bases get a mini of every color for the studio sample wall.
+// Recipes record which they already have; Up Next and the pull list remind you
+// about the rest on dye day. See lib/wallSamples.ts.
+function WallSamples({ settings, saveSettings, recipes }) {
+    const chosen = wallSampleBases(settings);
+    const bases: string[] = (settings.yarnBases || []).map((b) => b.myName).filter(Boolean);
+    // Keep any chosen base that isn't in the catalog (yet) so it can be unticked.
+    const all = [...bases, ...chosen.filter((c) => !bases.some((b) => b.toLowerCase() === c.toLowerCase()))];
+    const isOn = (b: string) => chosen.some((c) => c.toLowerCase() === b.toLowerCase());
+    const toggle = (b: string) => saveSettings({
+        ...settings,
+        // Keep catalog order so the reminder lists bases the same way every time.
+        wallSampleBases: all.filter((x) => (x === b ? !isOn(b) : isOn(x))),
+    });
+    const active = recipes.filter((r) => !r.retired);
+    const missing = active.filter((r) => missingWallSamples(r, settings).length > 0).length;
+    return (
+        <div className="bg-white rounded-lg card-shadow p-6">
+            <h3 className="text-lg font-semibold mb-1">Wall Samples</h3>
+            <p className="text-sm text-gray-500 mb-4">
+                The bases that get a mini of every color for the sample wall. The pull list adds a mini to the pan for
+                each base a color doesn't have yet, and Pipeline's Ready for Labels cards remind you to set it aside before labeling. Mark minis you
+                already have on each recipe card (🧱 Wall). {chosen.length > 0 && `${missing} of ${active.length} colors are missing at least one.`}
+            </p>
+            {all.length === 0 ? (
+                <p className="text-sm text-gray-500">Add yarn bases under Dye → Yarn Bases first.</p>
+            ) : (
+                <div className="flex flex-wrap gap-x-5 gap-y-2">
+                    {all.map((b) => (
+                        <label key={b} className="flex items-center gap-2 text-sm text-gray-700">
+                            <input type="checkbox" checked={isOn(b)} onChange={() => toggle(b)} />
+                            {b}
+                        </label>
+                    ))}
+                </div>
+            )}
         </div>
     );
 }

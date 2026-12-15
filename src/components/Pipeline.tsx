@@ -11,8 +11,10 @@ import { scaleIngredients, ScaledAmounts } from '../lib/dyeScale';
 import { MissingPhotos, photosOf } from './PanPhotos';
 import { missingPhotos, dyePhotoIndex } from '../lib/photoLabels';
 import { openPackingSlip } from '../lib/packingSlip';
+import { missingWallSamples, withWallSample } from '../lib/wallSamples';
+import { supabase } from '../lib/supabase';
 
-export function Pipeline({ batches, saveBatches, recipes, inventory, saveInventory, settings }) {
+export function Pipeline({ batches, saveBatches, recipes, saveRecipes, inventory, saveInventory, settings }) {
     // Catalog-aware yarn matching so old supplier-name refs still resolve.
     const _yarnCatalog = settings?.yarnBases || [];
     const findYarnBaseItem = (inv, ref, hank?) => _findYarnBaseItem(inv, ref, hank, _yarnCatalog);
@@ -483,6 +485,34 @@ export function Pipeline({ batches, saveBatches, recipes, inventory, saveInvento
                     yarns: batch.yarnDetails || [], canonical: b => canonicalYarnRef(b, _yarnCatalog), colorType: recipe.colorType,
                 });
                 return <MissingPhotos missing={missing} compact />;
+            })()}
+
+            {/* Wall samples: twisted and not labeled yet, so set a mini aside for the
+                sample wall on each base this color doesn't have one on. */}
+            {status === 'ready' && batch.recipeId && saveRecipes && (() => {
+                const recipe = recipes.find(r => r.id === parseInt(batch.recipeId));
+                const missing = missingWallSamples(recipe, settings);
+                if (!missing.length) return null;
+                const markDone = async (base) => {
+                    const { error } = await supabase.from('recipes').select('wallSamples').limit(1);
+                    if (error) { toast('Run sql/recipes-wall-samples.sql in Supabase first, so wall samples are saved.', 'error', 9000); return; }
+                    saveRecipes(recipes.map(r => r.id === recipe.id ? withWallSample(r, base, true, settings) : r));
+                    toast(`${base} wall sample marked for ${recipe.name}.`, 'success');
+                };
+                return (
+                    <div className="mb-2 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs">
+                        <p className="font-medium text-amber-800">🧱 Before labeling, set aside for the wall:</p>
+                        <div className="flex flex-wrap gap-1 mt-1">
+                            {missing.map((b) => (
+                                <button key={b} type="button" onClick={() => markDone(b)}
+                                    className="rounded border border-amber-300 bg-white px-1.5 py-0.5 text-amber-800 hover:bg-amber-100"
+                                    title={`Marks ${recipe.name} as having a ${b} mini on the wall`}>
+                                    ✓ {b} mini
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                );
             })()}
 
             {batch.notes && (
