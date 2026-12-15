@@ -50,3 +50,21 @@ export function withWallSample(recipe: any, base: string, on: boolean, settings?
         .filter((b: any) => norm(canonicalYarnRef(b, catalog)) !== key);
     return { ...recipe, wallSamples: on ? [...rest, base] : rest };
 }
+
+/**
+ * Wall bases this recipe is missing that this batch has a mini of (base + mini
+ * size), so one can be set aside before labeling. Old supplier base names in
+ * the batch resolve through the catalog.
+ */
+export function wallMinisInBatch(
+    recipe: any, settings: any, yarns: { base?: string; hankSize?: any; quantity?: any }[] = [],
+): string[] {
+    const catalog = settings?.yarnBases || [];
+    return missingWallSamples(recipe, settings).filter((b) => {
+        const key = norm(canonicalYarnRef(b, catalog));
+        const mini = wallMiniGrams(b, settings);
+        return yarns.some((y) => norm(canonicalYarnRef(y?.base, catalog)) === key
+            && parseFloat(String(y?.hankSize)) === mini
+            && (y?.quantity == null || y.quantity === '' || parseInt(String(y.quantity)) > 0));
+    });
+}
