@@ -1,9 +1,9 @@
 // Wall samples: one mini of every colorway on each "wall" base (default Nova
 // Fingering + Luna DK) hangs on the studio sample wall. A recipe records the
 // bases it already has a wall mini on (recipe.wallSamples); the bases are set
-// in Settings (settings.wallSampleBases). The pull list adds a mini to the pan
-// for every base still missing one, and Pipeline's Ready for Labels cards
-// remind you to set it aside for the wall before labeling.
+// in Settings (settings.wallSampleBases). When a batch with a mini of a
+// missing base reaches Ready for Labels, Pipeline reminds you to set one aside
+// for the wall before labeling (see wallMinisInBatch).
 
 import { canonicalYarnRef } from './yarnMatch';
 

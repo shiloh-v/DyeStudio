@@ -608,8 +608,8 @@ function WallSamples({ settings, saveSettings, recipes }) {
         <div className="bg-white rounded-lg card-shadow p-6">
             <h3 className="text-lg font-semibold mb-1">Wall Samples</h3>
             <p className="text-sm text-gray-500 mb-4">
-                The bases that get a mini of every color for the sample wall. The pull list adds a mini to the pan for
-                each base a color doesn't have yet, and Pipeline's Ready for Labels cards remind you to set it aside before labeling. Mark minis you
+                The bases that get a mini of every color for the sample wall. When a batch with a mini of a base the
+                color doesn't have on the wall yet reaches Ready for Labels, Pipeline reminds you to set one aside before labeling. Mark minis you
                 already have on each recipe card (🧱 Wall). {chosen.length > 0 && `${missing} of ${active.length} colors are missing at least one.`}
             </p>
             {all.length === 0 ? (

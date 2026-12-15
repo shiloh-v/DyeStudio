@@ -8,12 +8,11 @@ import { canonicalYarnRef } from './yarnMatch';
 import { DateUtils } from './dates';
 import { sessionDyeNeeds, type DyeNeed } from './dyeUsage';
 import { showPrintPage } from './printView';
-import { missingWallSamples, wallMiniGrams } from './wallSamples';
 
-export interface PullLine { base: string; hankSize: number; qty: number; wall?: boolean } // wall: a sample-wall mini, not for sale
+export interface PullLine { base: string; hankSize: number; qty: number }
 export interface PullPan { num: number; label: string; lines: PullLine[]; detail?: string }
 export interface PullGroup { name: string; pans: PullPan[]; tray?: boolean }
-export interface PullTotal extends PullLine { pans: number[]; wallQty?: number }
+export interface PullTotal extends PullLine { pans: number[] }
 
 export interface PullList {
     groups: PullGroup[];
@@ -26,9 +25,8 @@ export interface PullList {
 const int = (v: any) => parseInt(v) || 0;
 
 /** Turn a session's pans into pan-by-pan bundles plus shelf totals. */
-export function buildPullList(session: any, recipes: any[], sketches: any[] = [], catalog: any[] = [], inventory: any[] = [], sessions: any[] = [], settings: any = null): PullList {
+export function buildPullList(session: any, recipes: any[], sketches: any[] = [], catalog: any[] = [], inventory: any[] = [], sessions: any[] = []): PullList {
     const yarn = (base: any) => canonicalYarnRef(base, catalog) || String(base || '');
-    const wallDone = new Set<number>(); // one wall mini per color per session
     const groups: PullGroup[] = [];
     let lastKey: string | null = null;
 
@@ -57,14 +55,6 @@ export function buildPullList(session: any, recipes: any[], sketches: any[] = []
             lines = (pan.yarns || [])
                 .filter((y: any) => y?.base && int(y.quantity) > 0)
                 .map((y: any) => ({ base: yarn(y.base), hankSize: int(y.hankSize), qty: int(y.quantity) }));
-            // Sample-wall minis this color still needs ride in its first pan.
-            const recipe = pan.type === 'pan' && pan.recipeId ? recipes.find((r: any) => r.id === parseInt(pan.recipeId)) : null;
-            if (settings && recipe && !wallDone.has(recipe.id)) {
-                wallDone.add(recipe.id);
-                for (const b of missingWallSamples(recipe, settings)) {
-                    lines.push({ base: yarn(b), hankSize: wallMiniGrams(b, settings), qty: 1, wall: true });
-                }
-            }
         }
 
         const p: PullPan = { num, label: tray ? 'Tray' : `Pan ${num}`, lines, detail };
@@ -80,7 +70,6 @@ export function buildPullList(session: any, recipes: any[], sketches: any[] = []
         const k = `${l.base.toLowerCase()}|${l.hankSize}`;
         const t = map.get(k) || { base: l.base, hankSize: l.hankSize, qty: 0, pans: [] };
         t.qty += l.qty;
-        if (l.wall) t.wallQty = (t.wallQty || 0) + l.qty;
         if (!t.pans.includes(p.num)) t.pans.push(p.num);
         map.set(k, t);
     }
@@ -146,7 +135,7 @@ export function pullListHtml(session: any, list: PullList): string {
         .filter(Boolean).join(' · ');
 
     const totalRows = list.totals.map((t) => `
-        <tr><td class="chk"><span class="box"></span></td><td>${esc(t.base)} ${t.hankSize}g${t.wallQty ? `<div class="sub">incl. ${t.wallQty} for the sample wall</div>` : ''}</td>
+        <tr><td class="chk"><span class="box"></span></td><td>${esc(t.base)} ${t.hankSize}g</td>
         <td class="r num">${t.qty}</td><td class="r num">${g(t.qty * t.hankSize)}</td>
         <td class="to">${esc(t.pans.length === 1 ? `Pan ${t.pans[0]}` : `Pans ${t.pans.join(', ')}`)}</td></tr>`).join('');
 
@@ -155,7 +144,7 @@ export function pullListHtml(session: any, list: PullList): string {
         const pans = grp.pans.map((p) => {
             const weight = p.lines.reduce((s, l) => s + l.qty * l.hankSize, 0);
             const lines = p.lines.length
-                ? p.lines.map((l) => `<li><span class="box"></span><span class="q">${l.qty}×</span>${esc(l.base)} ${l.hankSize}g${l.wall ? ' <span class="wall">🧱 wall</span>' : ''}<span class="g">${g(l.qty * l.hankSize)}</span></li>`).join('')
+                ? p.lines.map((l) => `<li><span class="box"></span><span class="q">${l.qty}×</span>${esc(l.base)} ${l.hankSize}g<span class="g">${g(l.qty * l.hankSize)}</span></li>`).join('')
                 : '<li class="none">No yarn listed</li>';
             return `<div class="pan"><span class="tag">${esc(p.label)}</span><div><ul>${lines}</ul>
                 ${p.lines.length > 1 ? `<div class="sub">${g(weight)} total</div>` : ''}
@@ -203,7 +192,6 @@ li { display: flex; align-items: center; gap: 8px; }
 .g { margin-left: auto; color: #5d6e6c; font-size: 11.5px; }
 .sub { color: #5d6e6c; font-size: 11.5px; margin-top: 2px; }
 .none { color: #5d6e6c; font-style: italic; }
-.wall { color: #a15c07; font-size: 11px; font-weight: 600; }
 .notes { min-height: 70px; }
 .bad { color: #b42318; font-weight: 600; } .warn { color: #a15c07; } .ok { color: #0f766e; }
 tr.short td { background: #fdecea; }
@@ -244,7 +232,7 @@ ${dyeSection(list.dyes)}
 }
 
 /** Show the pull list full-screen in the app, with Print. */
-export function openPullList(session: any, recipes: any[], sketches: any[] = [], catalog: any[] = [], inventory: any[] = [], sessions: any[] = [], settings: any = null): boolean {
-    const html = pullListHtml(session, buildPullList(session, recipes, sketches, catalog, inventory, sessions, settings));
+export function openPullList(session: any, recipes: any[], sketches: any[] = [], catalog: any[] = [], inventory: any[] = [], sessions: any[] = []): boolean {
+    const html = pullListHtml(session, buildPullList(session, recipes, sketches, catalog, inventory, sessions));
     return showPrintPage(html);
 }
