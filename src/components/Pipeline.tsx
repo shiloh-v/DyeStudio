@@ -11,7 +11,7 @@ import { scaleIngredients, ScaledAmounts } from '../lib/dyeScale';
 import { MissingPhotos, photosOf } from './PanPhotos';
 import { missingPhotos, dyePhotoIndex } from '../lib/photoLabels';
 import { openPackingSlip } from '../lib/packingSlip';
-import { missingWallSamples, withWallSample } from '../lib/wallSamples';
+import { wallMinisInBatch, withWallSample } from '../lib/wallSamples';
 import { supabase } from '../lib/supabase';
 
 export function Pipeline({ batches, saveBatches, recipes, saveRecipes, inventory, saveInventory, settings }) {
@@ -525,10 +525,11 @@ export function Pipeline({ batches, saveBatches, recipes, saveRecipes, inventory
             })()}
 
             {/* Wall samples: twisted and not labeled yet, so set a mini aside for the
-                sample wall on each base this color doesn't have one on. */}
+                sample wall on each base this color doesn't have one on, but only when
+                this batch has a mini of that base to set aside. */}
             {status === 'ready' && batch.recipeId && saveRecipes && (() => {
                 const recipe = recipes.find(r => r.id === parseInt(batch.recipeId));
-                const missing = missingWallSamples(recipe, settings);
+                const missing = wallMinisInBatch(recipe, settings, batch.yarnDetails || []);
                 if (!missing.length) return null;
                 const markDone = async (base) => {
                     const { error } = await supabase.from('recipes').select('wallSamples').limit(1);

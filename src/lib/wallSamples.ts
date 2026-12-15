@@ -1,9 +1,9 @@
 // Wall samples: one mini of every colorway on each "wall" base (default Nova
 // Fingering + Luna DK) hangs on the studio sample wall. A recipe records the
 // bases it already has a wall mini on (recipe.wallSamples); the bases are set
-// in Settings (settings.wallSampleBases). The pull list adds a mini to the pan
-// for every base still missing one, and Pipeline's Ready for Labels cards
-// remind you to set it aside for the wall before labeling.
+// in Settings (settings.wallSampleBases). When a batch with a mini of a
+// missing base reaches Ready for Labels, Pipeline reminds you to set one aside
+// for the wall before labeling (see wallMinisInBatch).
 
 import { canonicalYarnRef } from './yarnMatch';
 
@@ -49,4 +49,22 @@ export function withWallSample(recipe: any, base: string, on: boolean, settings?
     const rest = (Array.isArray(recipe?.wallSamples) ? recipe.wallSamples : [])
         .filter((b: any) => norm(canonicalYarnRef(b, catalog)) !== key);
     return { ...recipe, wallSamples: on ? [...rest, base] : rest };
+}
+
+/**
+ * Wall bases this recipe is missing that this batch has a mini of (base + mini
+ * size), so one can be set aside before labeling. Old supplier base names in
+ * the batch resolve through the catalog.
+ */
+export function wallMinisInBatch(
+    recipe: any, settings: any, yarns: { base?: string; hankSize?: any; quantity?: any }[] = [],
+): string[] {
+    const catalog = settings?.yarnBases || [];
+    return missingWallSamples(recipe, settings).filter((b) => {
+        const key = norm(canonicalYarnRef(b, catalog));
+        const mini = wallMiniGrams(b, settings);
+        return yarns.some((y) => norm(canonicalYarnRef(y?.base, catalog)) === key
+            && parseFloat(String(y?.hankSize)) === mini
+            && (y?.quantity == null || y.quantity === '' || parseInt(String(y.quantity)) > 0));
+    });
 }
