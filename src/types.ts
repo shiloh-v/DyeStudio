@@ -127,7 +127,7 @@ export interface Batch {
   totalCost?: number;
   costPerSkein?: number;
   isAdHoc?: boolean;
-  outcome?: 'improv' | 'seconds' | 'loss' | null; // sold as Studio Improv / Studio Seconds, or written off (see lib/batches.ts)
+  outcome?: 'improv' | 'seconds' | 'kept' | 'loss' | null; // sold as Studio Improv / Studio Seconds, kept for the studio, or written off (see lib/batches.ts)
   outcomeAt?: string;      // when the outcome was set
   outcomeNote?: string;    // why (e.g. "too tangled")
   salePrice?: number;      // expected/list price set when stocked (basis for projected margin)

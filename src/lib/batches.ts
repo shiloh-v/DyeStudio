@@ -56,7 +56,7 @@ export function isSessionFinished(
     return !!session && (!!session.archived || sessionHasBatches(session, batches));
 }
 
-// ---------- Outcomes: Studio Improv, Studio Seconds, Loss ----------
+// ---------- Outcomes: Studio Improv, Studio Seconds, Kept, Loss ----------
 
 /**
  * Not every skein sells as the color it was dyed as. The call is made when the
@@ -64,13 +64,17 @@ export function isSessionFinished(
  *   * 'improv'  — didn't turn out as planned (or was played with): sold under
  *                 the "Studio Improv" listings.
  *   * 'seconds' — visual oopsies, sold at a discount under "Studio Seconds".
+ *   * 'kept'    — for the studio, not for sale (sample wall, reference,
+ *                 giveaway…). Stays on the board while it's dried/labeled but
+ *                 never counts as stock; its cost is tracked as kept, not lost.
+ *                 Gradient and dye-square tray batches are kept automatically.
  *   * 'loss'    — can't be sold (too tangled…): written off. Leaves the board
  *                 and stock; its cost is tracked as a loss.
  * Improv and Seconds count as their own COLOR everywhere sales and stock are
  * matched (Demand, On hand, packing slips), not as the recipe. The recipe link
  * is kept so the card can still say what it was dyed as.
  */
-export type BatchOutcome = 'improv' | 'seconds' | 'loss';
+export type BatchOutcome = 'improv' | 'seconds' | 'kept' | 'loss';
 
 export const STUDIO_IMPROV = 'Studio Improv';
 export const STUDIO_SECONDS = 'Studio Seconds';
@@ -78,15 +82,32 @@ export const STUDIO_SECONDS = 'Studio Seconds';
 export const OUTCOMES: Record<BatchOutcome, { label: string; emoji: string; suffix: string; help: string }> = {
     improv: { label: STUDIO_IMPROV, emoji: '🎲', suffix: 'SI', help: "Didn't turn out as planned, or just playing around" },
     seconds: { label: STUDIO_SECONDS, emoji: '🏷️', suffix: 'SS', help: 'Visual oopsies, sold at a discount' },
+    kept: { label: 'Kept', emoji: '📌', suffix: 'K', help: 'For the studio, not for sale: sample wall, reference, giveaway…' },
     loss: { label: 'Loss', emoji: '🗑️', suffix: 'L', help: "Can't be sold (too tangled…) — written off" },
 };
 
 /** Colors that are sold and stocked but never dyed on purpose (never suggested). */
 export const OUTCOME_COLORS = [STUDIO_IMPROV, STUDIO_SECONDS];
 
-export const batchOutcome = (b: { outcome?: any } | null | undefined): BatchOutcome | null =>
+/**
+ * Gradient and dye-square trays (made by the Queue with no recipe and a
+ * "… Gradient" / "… Dye Square" name) are studio reference, never sold.
+ */
+export const isReferenceTray = (b: any): boolean =>
+    !!b && !b.recipeId && /\s(Gradient|Dye Square)$/i.test(String(b.colorway || b.recipeName || '').trim());
+
+const explicitOutcome = (b: any): BatchOutcome | null =>
     b?.outcome && b.outcome in OUTCOMES ? b.outcome : null;
-export const isLoss = (b: { outcome?: any } | null | undefined): boolean => batchOutcome(b) === 'loss';
+
+/** The batch's outcome: the one set in the Pipeline, else 'kept' for gradient / dye-square trays. */
+export const batchOutcome = (b: any): BatchOutcome | null =>
+    explicitOutcome(b) || (isReferenceTray(b) ? 'kept' : null);
+/** Kept automatically (a reference tray), not by a mark that can be undone. */
+export const isAutoKept = (b: any): boolean => !explicitOutcome(b) && isReferenceTray(b);
+export const isLoss = (b: any): boolean => batchOutcome(b) === 'loss';
+export const isKept = (b: any): boolean => batchOutcome(b) === 'kept';
+/** Never for sale: written off or kept for the studio. Not stock, not coming, not in sold-skein costs. */
+export const isOffShelf = (b: any): boolean => isLoss(b) || isKept(b);
 
 /** The color a batch is SOLD as: Studio Improv / Seconds when marked, else its recipe's current name. */
 export function batchColorName(b: any, recipes: any[], sketches?: any[]): string {

@@ -12,7 +12,7 @@
 
 import type { Batch, Kit, Recipe, Settings, YarnBase } from '../types';
 import { canonicalYarnRef, matchesYarnBase } from './yarnMatch';
-import { isStocked, isSessionFinished, isLoss, batchOutcome, outcomeColorOfName, OUTCOMES, STUDIO_IMPROV } from './batches';
+import { isStocked, isSessionFinished, isOffShelf, batchOutcome, outcomeColorOfName, OUTCOMES, STUDIO_IMPROV } from './batches';
 import { isCountable, isOwnBrand, lineRevenue, type SaleLine, type InventorySnapshot } from './shopify';
 import { findRecipeByName, recipeNameList, isRetired } from './recipeMatch';
 import { sortPansInDyeOrder } from './darkness';
@@ -365,7 +365,7 @@ function batchColorway(b: Batch, recipes: Recipe[]): string {
 function batchSkeins(batches: Batch[], ctx: DemandContext, pred: (b: Batch) => boolean) {
     const out = new Map<string, { qty: number; firstDate: string }>();
     for (const b of batches || []) {
-        if (!pred(b) || isLoss(b)) continue; // written-off skeins are neither stock nor coming
+        if (!pred(b) || isOffShelf(b)) continue; // written-off / kept skeins are neither stock nor coming
         const cw = batchColorway(b, ctx.recipes);
         if (!cw) continue;
         const date = b.soldDate || b.startDate || '';
@@ -673,7 +673,7 @@ export function costLookup(batches: Batch[], ctx: DemandContext) {
         v.sum += c; v.n++; m.set(k, v);
     };
     for (const b of batches || []) {
-        if (isLoss(b)) continue; // what sold skeins cost, not what was written off
+        if (isOffShelf(b)) continue; // what sold skeins cost, not what was written off or kept
         const cw = batchColorway(b, ctx.recipes);
         const details = (b.costBreakdown as any)?.skeinDetails;
         if (Array.isArray(details) && details.length) {
