@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { readImageFiles, appendPhotos, usePhotoDrop, PhotoDropHint, dropZoneClass } from '../lib/photoDrop';
+import { readImageFiles, appendPhotos, PHOTO_ACCEPT, usePhotoDrop, PhotoDropHint, dropZoneClass } from '../lib/photoDrop';
 import { useFormGuard } from '../lib/useFormGuard';
 import { confirmDialog } from '../lib/dialog';
 import { unitList } from '../lib/units';
@@ -666,7 +666,7 @@ export function Recipes({ recipes, saveRecipes, settings, inventory, sales = [],
                                 </button>
                             </div>
                             <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoUpload} className="hidden" />
-                            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" />
+                            <input ref={fileInputRef} type="file" accept={PHOTO_ACCEPT} multiple onChange={handlePhotoUpload} className="hidden" />
                             <PhotoDropHint isDragging={isDraggingPhoto} onClick={() => fileInputRef.current?.click()} />
                             <p className="text-xs text-gray-500 mt-1">Add multiple photos — pan shots, dry skeins, finished product, etc.</p>
                             

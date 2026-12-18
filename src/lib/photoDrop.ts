@@ -1,6 +1,13 @@
 import React from 'react';
 import { toast } from './toast';
 
+// File-picker `accept` for choosing photos from the library. Listing HEIC
+// lets an iPhone hand over its photo as-is: with plain "image/*" iOS first
+// converts every HEIC photo to JPEG (and fetches the full original from iCloud
+// to do it), and that step can spin forever in the picker. Safari reads HEIC
+// itself, and the photo is re-encoded as a small JPEG below anyway.
+export const PHOTO_ACCEPT = 'image/*,image/heic,image/heif';
+
 // Shrink an image file to fit in MAX×MAX and re-encode as JPEG so photos stay small.
 // Phones are tight on memory (a camera photo is 12MP+), so the file is decoded
 // straight from a blob URL — never copied into a huge base64 string first — and
