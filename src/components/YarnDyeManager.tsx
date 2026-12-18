@@ -167,6 +167,11 @@ export function YarnDyeManager() {
     // devices saved meanwhile, so this one doesn't keep editing an old copy.
     const refreshFromDb = async () => {
         if (refreshing.current || savesInFlight.current > 0) return;
+        // Coming back from a phone's camera / photo picker isn't "coming back to
+        // the app": reloading every recipe's photos right then, while the new
+        // photo is being processed, can run the phone out of memory and make
+        // the browser reload the page over and over.
+        if (Date.now() - pickerOpenedAt.current < 10 * 60 * 1000) return;
         if (Date.now() - lastLoadedAt.current < 15000) return;
         refreshing.current = true;
         const seq = saveSeq.current;
@@ -181,12 +186,26 @@ export function YarnDyeManager() {
     };
     const refreshRef = useRef(refreshFromDb);
     refreshRef.current = refreshFromDb;
+    // Set when any file picker opens; cleared once it reports a pick or a cancel
+    // (a little later, so the return-to-page events that come with it are skipped).
+    const pickerOpenedAt = useRef(0);
     useEffect(() => {
+        const isFileInput = (t: EventTarget | null) => t instanceof HTMLInputElement && t.type === 'file';
+        const onClick = (e: Event) => { if (isFileInput(e.target)) pickerOpenedAt.current = Date.now(); };
+        const onPicked = (e: Event) => {
+            if (isFileInput(e.target)) setTimeout(() => { pickerOpenedAt.current = 0; }, 5000);
+        };
         const onVisible = () => { if (document.visibilityState === 'visible') refreshRef.current(); };
         const onFocus = () => refreshRef.current();
+        document.addEventListener('click', onClick, true);
+        document.addEventListener('change', onPicked, true);
+        document.addEventListener('cancel', onPicked, true);
         document.addEventListener('visibilitychange', onVisible);
         window.addEventListener('focus', onFocus);
         return () => {
+            document.removeEventListener('click', onClick, true);
+            document.removeEventListener('change', onPicked, true);
+            document.removeEventListener('cancel', onPicked, true);
             document.removeEventListener('visibilitychange', onVisible);
             window.removeEventListener('focus', onFocus);
         };

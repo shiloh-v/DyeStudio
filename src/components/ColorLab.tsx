@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useFormGuard } from '../lib/useFormGuard';
+import { PHOTO_ACCEPT } from '../lib/photoDrop';
 import { confirmDialog } from '../lib/dialog';
 import { toast } from '../lib/toast';
 import { unitList } from '../lib/units';
@@ -690,7 +691,7 @@ export function ColorLab({ colorSketches, saveColorSketches, settings, inventory
                             ) : (
                                 <label className="inline-block cursor-pointer bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium">
                                     📷 Add photo
-                                    <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                                    <input type="file" accept={PHOTO_ACCEPT} onChange={handlePhotoUpload} className="hidden" />
                                 </label>
                             )}
                         </div>

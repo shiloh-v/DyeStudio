@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useFormGuard } from '../lib/useFormGuard';
+import { PHOTO_ACCEPT } from '../lib/photoDrop';
 import { confirmDialog } from '../lib/dialog';
 import { sizeName } from '../lib/sizes';
 import { perSkeinPrice, sizeLength } from '../lib/yarnBaseCalc';
@@ -750,7 +751,7 @@ export function Inventory({ inventory, saveInventory, settings, sales = [], batc
                                         <button type="button" onClick={() => fileInputRef.current?.click()} className="flex-1 bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition-colors font-medium">🖼️ Upload</button>
                                     </div>
                                     <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleImageUpload} className="hidden" />
-                                    <input ref={fileInputRef} type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+                                    <input ref={fileInputRef} type="file" accept={PHOTO_ACCEPT} onChange={handleImageUpload} className="hidden" />
                                     <input
                                         type="text"
                                         value={formData.image?.startsWith('data:') ? '' : formData.image}

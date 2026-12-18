@@ -1,43 +1,59 @@
 import React from 'react';
 import { toast } from './toast';
 
+// File-picker `accept` for choosing photos from the library. Listing HEIC
+// lets an iPhone hand over its photo as-is: with plain "image/*" iOS first
+// converts every HEIC photo to JPEG (and fetches the full original from iCloud
+// to do it), and that step can spin forever in the picker. Safari reads HEIC
+// itself, and the photo is re-encoded as a small JPEG below anyway.
+export const PHOTO_ACCEPT = 'image/*,image/heic,image/heif';
+
 // Shrink an image file to fit in MAX×MAX and re-encode as JPEG so photos stay small.
+// Phones are tight on memory (a camera photo is 12MP+), so the file is decoded
+// straight from a blob URL — never copied into a huge base64 string first — and
+// the canvas is emptied right after, so the browser can free it at once.
 const MAX = 800;
 
 export function compressImage(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(reader.error);
-        reader.onloadend = () => {
-            const img = new Image();
-            img.onerror = () => reject(new Error('Could not read image'));
-            img.onload = () => {
-                let width = img.width;
-                let height = img.height;
-                if (width > height) {
-                    if (width > MAX) { height = Math.round((height * MAX) / width); width = MAX; }
-                } else if (height > MAX) {
-                    width = Math.round((width * MAX) / height); height = MAX;
-                }
-                const canvas = document.createElement('canvas');
-                canvas.width = width;
-                canvas.height = height;
-                canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-                resolve(canvas.toDataURL('image/jpeg', 0.7));
-            };
-            img.src = reader.result as string;
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        const done = () => { URL.revokeObjectURL(url); img.src = ''; };
+        img.onerror = () => { done(); reject(new Error('Could not read image')); };
+        img.onload = () => {
+            let width = img.naturalWidth;
+            let height = img.naturalHeight;
+            if (width > height) {
+                if (width > MAX) { height = Math.round((height * MAX) / width); width = MAX; }
+            } else if (height > MAX) {
+                width = Math.round((width * MAX) / height); height = MAX;
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { done(); reject(new Error('Could not process image')); return; }
+            ctx.drawImage(img, 0, 0, width, height);
+            const data = canvas.toDataURL('image/jpeg', 0.7);
+            canvas.width = 0;
+            canvas.height = 0;
+            done();
+            resolve(data);
         };
-        reader.readAsDataURL(file);
+        img.src = url;
     });
 }
 
-// Compress every image in a picked/dropped file list. Non-images are ignored;
-// images that fail to load are skipped with a toast.
+// Compress every image in a picked/dropped file list, one at a time (decoding
+// several full-size phone photos at once can crash a phone's browser tab).
+// Non-images are ignored; images that fail to load are skipped with a toast.
 export async function readImageFiles(fileList: FileList | File[] | null): Promise<string[]> {
-    const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
+    const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(f.name));
     if (files.length === 0) return [];
-    const results = await Promise.allSettled(files.map(compressImage));
-    const dataUrls = results.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []));
+    const dataUrls: string[] = [];
+    for (const file of files) {
+        try { dataUrls.push(await compressImage(file)); } catch { /* counted below */ }
+    }
     const failed = files.length - dataUrls.length;
     if (failed > 0) toast(`${failed} photo${failed === 1 ? '' : 's'} couldn't be read and ${failed === 1 ? 'was' : 'were'} skipped`, 'error', 6000);
     return dataUrls;

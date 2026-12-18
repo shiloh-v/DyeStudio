@@ -3,7 +3,7 @@ import { GradientCard } from './GradientCard';
 import { useFormGuard } from '../lib/useFormGuard';
 import { confirmDialog } from '../lib/dialog';
 import type { Gradient } from '../types';
-import { readImageFiles, appendPhotos, usePhotoDrop, PhotoDropHint, dropZoneClass } from '../lib/photoDrop';
+import { readImageFiles, appendPhotos, PHOTO_ACCEPT, usePhotoDrop, PhotoDropHint, dropZoneClass } from '../lib/photoDrop';
 
 export function Gradients({ gradients, saveGradients, inventory }) {
     const [showForm, setShowForm] = useState(false);
@@ -434,7 +434,7 @@ export function Gradients({ gradients, saveGradients, inventory }) {
                                 </button>
                             </div>
                             <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoUpload} className="hidden" />
-                            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" />
+                            <input ref={fileInputRef} type="file" accept={PHOTO_ACCEPT} multiple onChange={handlePhotoUpload} className="hidden" />
                             <PhotoDropHint isDragging={isDraggingPhoto} onClick={() => fileInputRef.current?.click()} />
                             <p className="text-xs text-gray-500 mt-1">Add photos of your gradient skeins</p>
                             {formData.photos && formData.photos.length > 0 && (
